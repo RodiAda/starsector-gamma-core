@@ -479,8 +479,9 @@ def mods_overview(srcs, topics):
         row = {"id": mid, "name": name, "version": ver,
                "folder": d.name, "gameVersion": want, "utility": bool(info.get("utility")) and str(info.get("utility")).lower() != "false",
                "missingDependencies": missing, "adds": adds, "dumpSection": COVERED.get(mid, "")}
-        if game_version and want:
-            row["fitsGame"] = want.split("a")[0].split("-")[0][:4] == game_version.split("a")[0].split("-")[0][:4]
+        gv, mv = re.search(r"\d+\.\d+", game_version or ""), re.search(r"\d+\.\d+", want)
+        if gv and mv:
+            row["fitsGame"] = gv.group(0) == mv.group(0)
         rows.append(row)
         flags = []
         if missing:

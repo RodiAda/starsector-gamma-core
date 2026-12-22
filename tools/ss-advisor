@@ -1300,6 +1300,87 @@ def mtime(p):
         return 0
 
 
+BRIEFS_CACHE = WORKDIR / "mod_briefs.json"
+BRIEF_PROMPT = """You prepare notes for an AI advisor that helps a player in a modded Starsector campaign.
+For each mod below write 3 to 6 plain sentences: what it adds or changes in play, the mechanics a player must
+understand to use it well, what it costs or risks, and how it interacts with the rest of the game. Use the data
+given; add what you know about the mod only when you are sure, and mark such sentences with "(general knowledge)".
+If the data says too little, say what kind of mod it seems to be and stop. Answer with one JSON object
+{{"<mod id>": "<notes>", ...}} and nothing else.
+
+Mods:
+{mods}
+"""
+
+
+def _mod_items(name):
+    out = []
+    for p in sorted(REF.glob("*.json")):
+        if p.name in ("mods.json",):
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        rows = data.items() if isinstance(data, dict) else ((r.get("name") or r.get("plugin") or "", r) for r in data if isinstance(r, dict))
+        names = [str(k) for k, r in rows if isinstance(r, dict) and r.get("mod") == name]
+        if names:
+            out.append(f"{p.stem}: " + ", ".join(names[:25]) + (f" (+{len(names) - 25} more)" if len(names) > 25 else ""))
+    return out
+
+
+def write_mod_briefs():
+    if os.environ.get("SS_ADVISOR_MOD_BRIEFS", "1").strip().lower() in ("0", "false", "no", "off"):
+        return
+    try:
+        mods = json.loads((REF / "mods.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    try:
+        cache = json.loads(BRIEFS_CACHE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cache = {}
+    todo = [m for m in mods if f"{m['id']}@{m['version']}" not in cache]
+    WORKDIR.mkdir(parents=True, exist_ok=True)
+    for i in range(0, len(todo), 6):
+        batch = todo[i:i + 6]
+        parts = []
+        for m in batch:
+            info = sscodex.loose_json(str(Path(sscodex.GAME) / "mods" / m["folder"] / "mod_info.json")) or {}
+            parts.append("\n".join([f"## {m['name'].strip()} (id {m['id']}, version {m['version']}, for game {m.get('gameVersion') or '?'})",
+                                     "description: " + str(info.get("description") or "none")[:800],
+                                     "utility mod: " + str(m.get("utility")),
+                                     "advisor dump section: " + (m.get("dumpSection") or "none, generic data only")]
+                                    + _mod_items(m["name"])))
+        try:
+            out = llm.quick(BRIEF_PROMPT.format(mods="\n\n".join(parts)), MODEL, WORKDIR, timeout=300)
+            got = json.loads(re.search(r"\{.*\}", out, re.S).group(0))
+        except Exception as e:
+            print("mod briefs failed: " + str(e)[:200], flush=True)
+            return
+        for m in batch:
+            if isinstance(got.get(m["id"]), str):
+                cache[f"{m['id']}@{m['version']}"] = {"name": m["name"].strip(), "id": m["id"], "text": got[m["id"]].strip()}
+        BRIEFS_CACHE.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
+    lines = ["# What each mod changes", "",
+             "Written once per mod version by the advisor's own model from the mod's description and content",
+             "(sentences marked (general knowledge) come from the model, not from the files). Check numbers in the other files.", ""]
+    for m in mods:
+        b = cache.get(f"{m['id']}@{m['version']}")
+        if b:
+            lines += [f"## {b['name']} ({m['id']} {m['version']})", b["text"], ""]
+    (REF / "mod_briefs.md").write_text("\n".join(lines), encoding="utf-8")
+    idx = REF / "INDEX.md"
+    try:
+        text = idx.read_text(encoding="utf-8")
+        if "mod_briefs.md" not in text:
+            idx.write_text(text + "- mod_briefs.md: what each mod changes in play and what to keep in mind when advising\n", encoding="utf-8")
+    except OSError:
+        pass
+    if todo:
+        print(f"mod briefs: {len(todo)} new or updated mods described", flush=True)
+
+
 def exit_with_game():
     try:
         while sys.stdin.buffer.read(4096):
@@ -1338,6 +1419,11 @@ def main():
         print(f"advisor started: game {GAME}, common {COMMON}, provider {llm.provider()} ({llm.executable()}),"
               f" models {MODEL or 'default'}/{QA_MODEL or 'default'}/{ROUTER_MODEL or 'default'}", flush=True)
     ensure_reference()
+    if len(sys.argv) == 1:
+        threading.Thread(target=write_mod_briefs, daemon=True).start()
+    if len(sys.argv) > 1 and sys.argv[1] == "--mod-briefs":
+        write_mod_briefs()
+        return
     if len(sys.argv) > 2 and sys.argv[1] == "--ask":
         print(json.dumps(run("question", " ".join(sys.argv[2:])), ensure_ascii=False, indent=1))
         return
@@ -1365,6 +1451,7 @@ def main():
             if (g and g != game) or lv != live:
                 game, live = g or game, lv
                 ensure_reference()
+                threading.Thread(target=write_mod_briefs, daemon=True).start()
         q = mtime(QUESTION)
         if q != last_q:
             last_q = q

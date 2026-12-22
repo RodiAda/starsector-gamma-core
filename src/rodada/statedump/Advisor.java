@@ -48,6 +48,7 @@ final class Advisor {
             JSONObject root = new JSONObject();
             root.put("mods", a);
             root.put("gameStartedMillis", GAME_STARTED_MS);
+            root.put("gameVersion", Global.getSettings().getVersionString());
             Store.write("claude_loaded_mods.json", root.toString(), true);
         } catch (Throwable t) {
             Diag.swallow(t);
@@ -89,6 +90,7 @@ final class Advisor {
             putIfSet(env, "SS_" + provider.toUpperCase(), Cfg.s("sd_adv_cli", ""));
             putIfSet(env, "SS_ADVISOR_API_KEY", Cfg.s("sd_adv_api_key", ""));
             putIfSet(env, "SS_ADVISOR_API_BASE", Cfg.s("sd_adv_api_base", ""));
+            env.put("SS_ADVISOR_MOD_BRIEFS", Cfg.b("sd_adv_modbriefs", true) ? "1" : "0");
             String sig = new java.util.TreeMap<String, String>(env).toString();
             if ((Boolean) proc("alive", MethodType.methodType(boolean.class))) {
                 if (sig.equals(runningSig)) return;

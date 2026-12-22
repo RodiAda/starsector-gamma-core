@@ -72,6 +72,29 @@ installed mod's data files, so weapons and ships from any mod are covered.
 
 If nothing answers, look at `mods/Gamma Core/advisor.log`.
 
+### What happens on the first start
+
+Nothing has to be written by hand. On the first start, and again whenever your mod list or a mod's version
+changes, the advisor prepares its reference by itself:
+
+1. **Tables from the game files** (a few seconds, no model calls). Every weapon, hull, hullmod, fighter, ship system,
+   industry, commodity, special item, condition, ability and bar event of the game and your enabled mods, merged by
+   the game's own rules. Also every mod's LunaLib settings, quest dialog rules and mission sources.
+2. **Mod check** (`mods.md`, no model calls). For every enabled mod:
+   - whether it was made for your game version;
+   - missing dependencies;
+   - what it adds;
+   - whether Gamma Core has a dedicated data section for it.
+
+   Installed mods that are not enabled are listed too.
+3. **Mod notes** (`mod_briefs.md`, in the background). The advisor asks its model once per mod version what
+   that mod changes in play, based on the mod's description and content. A list of about 35 mods takes six
+   requests, about a minute and a half. Later starts only describe new or updated mods. You can turn this off
+   in the settings.
+
+Three files describe game mechanics that are not in any data file and are written by hand: how bounties
+pay, colony crises, and the Command tab of the AoTD mods. They ship with the mod.
+
 ## Settings
 
 With LunaLib, open the mod settings → **Gamma Core**:
@@ -85,6 +108,7 @@ With LunaLib, open the mod settings → **Gamma Core**:
 | | CLI path, Python executable | only if they are not found by themselves |
 | | API key, API address | OpenRouter, or e.g. `http://localhost:11434/v1` for Ollama |
 | | Start the advisor with the game | turn off to run it yourself |
+| | Describe new mods | the background mod notes described above |
 | Highlights | what the answers light up, glow or frame style, map markers | |
 | Alerts | which alerts, thresholds, sound | |
 | Keys | F9 advice, F10 chat, F11 pin the last answer (Shift+F11 moves it) | |

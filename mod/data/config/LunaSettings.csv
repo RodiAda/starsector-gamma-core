@@ -42,3 +42,4 @@ sd_adv_model_answer,Model for questions (F10),String,,,"Empty: the provider's de
 sd_adv_cli,CLI path,String,,,"Claude Code, Codex and Gemini: empty finds the executable on PATH and in the usual install folders; otherwise its full path.",,,Advisor
 sd_adv_api_key,API key,String,,,"OpenRouter only. Stored in plain text in saves/common/LunaSettings; the OPENROUTER_API_KEY environment variable works too.",,,Advisor
 sd_adv_api_base,API address,String,,,"OpenRouter only. Empty: https://openrouter.ai/api/v1. Any OpenAI-compatible address works, e.g. http://localhost:11434/v1 for Ollama.",,,Advisor
+sd_adv_modbriefs,Describe new mods,Boolean,TRUE,,"Once per mod version the advisor asks its model what each installed mod changes and keeps the notes (reference/mod_briefs.md). A full mod list takes a few requests, only on the first start and after mod updates.",,,Advisor

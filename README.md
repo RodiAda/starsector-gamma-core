@@ -181,3 +181,8 @@ installed), then installs everything into `mods/Gamma Core`. How the code is org
 
 Developed and played on Linux. The Windows and macOS paths (Python launcher, game folders, no console
 windows) are written but have not been tested yet; reports are welcome.
+
+## License
+
+[GPL-2.0](LICENSE). Starsector, its art and its data belong to Fractal Softworks; the installed mods belong to
+their authors. This repository holds none of their files: the advisor reads them from your own installation.

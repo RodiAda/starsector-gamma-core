@@ -28,4 +28,5 @@ rm -rf "$D" "$G/mods/State Dump" && cp -r mod "$D"
 mkdir -p "$D/advisor/tools"
 cp -p tools/ss-advisor tools/llm.py tools/sscodex.py tools/gen-reference.py tools/ss-state tools/ss-codex "$D/advisor/tools/"
 cp -rp reference "$D/advisor/reference"
+cp LICENSE "$D/LICENSE"
 cp "$G/graphics/icons/cargo/ai_core_gamma.png" "$D/icon.png" 2>/dev/null || true

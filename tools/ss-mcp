@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""Gamma Core MCP server: the live Starsector campaign and the game + mod reference, for any MCP client.
+
+stdio transport, newline-delimited JSON-RPC, standard library only. Every tool is read-only.
+Campaign files are read through sscodex (the project's only loader); summaries and the codex come from
+ss-state and ss-codex, run as they are. Hidden (omniscient) data is off unless SS_MCP_HIDDEN=1."""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import sscodex  # noqa: E402
+
+REF = HERE.parent / "reference"
+VERSION = "2.2.0"
+PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
+MAX_TEXT = 60000
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+HIDDEN = os.environ.get("SS_MCP_HIDDEN", "").strip().lower() in ("1", "true", "yes", "on")
+CAMPAIGN_FILES = ["state", "world", "catalog", "events", "combat", "mark", "diag"]
+HIDDEN_FILES = ["omni-markets", "omni-battle", "omni-combat"]
+
+INSTRUCTIONS = """Gamma Core reads a running Starsector campaign (written every few seconds by the Gamma Core mod) and the
+data files of the game and its enabled mods. Start with campaign_brief. Use campaign_sections to see what a
+file holds, then campaign_data for the sections you need (state: fleet, cargo, colonies, currentMarket,
+dialog, intel...; world: storage, markets, systems, factionKnowledge...). For ships, weapons, hullmods and
+blueprints use codex; for anything else in the game or the mods use reference_index, search_reference and
+read_reference. Check the dump age shown in each answer: an old dump means the game is closed or paused in a
+screen that stops scripts. Hidden data (markets not visited, enemies under the fog of war) is only for when
+the player explicitly asks for it."""
+
+
+def run_script(name, args, timeout=120):
+    env = dict(os.environ, PYTHONUTF8="1")
+    if os.environ.get("SS_MCP_PING", "1") == "0":
+        env["SS_NO_PING"] = "1"
+    r = subprocess.run([sys.executable, str(HERE / name)] + [str(a) for a in args], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", env=env, timeout=timeout, creationflags=NO_WINDOW)
+    out = (r.stdout or "").strip()
+    if r.returncode != 0 and not out:
+        raise ToolError((r.stderr or "").strip()[-600:] or f"{name} failed")
+    return out
+
+
+class ToolError(Exception):
+    pass
+
+
+def clip(text):
+    if len(text) <= MAX_TEXT:
+        return text
+    return text[:MAX_TEXT] + f"\n\n[cut at {MAX_TEXT} of {len(text)} characters: ask for fewer keys or a deeper path]"
+
+
+def age(data):
+    ms = data.get("dumpedAtMillis") if isinstance(data, dict) else None
+    if not ms:
+        return "dump time unknown"
+    return f"dumped {time.time() - ms / 1000:.0f} s ago, game date {data.get('gameDate', '?')}"
+
+
+def load(name):
+    data = sscodex.load_dump(name)
+    if data is None:
+        raise ToolError(f"no {name} file in {sscodex.COMMON}: start the game with Gamma Core enabled and load a campaign")
+    return data
+
+
+def dig(data, path):
+    for part in [p for p in re.split(r"[./]", path or "") if p]:
+        if isinstance(data, list):
+            if part.isdigit() and int(part) < len(data):
+                data = data[int(part)]
+                continue
+            hit = [x for x in data if isinstance(x, dict) and str(x.get("name", "")).lower() == part.lower()]
+            if not hit:
+                raise ToolError(f"no item '{part}' in this list (use an index or a name)")
+            data = hit[0]
+        elif isinstance(data, dict):
+            if part not in data:
+                raise ToolError(f"no key '{part}'; keys here: " + ", ".join(list(data)[:80]))
+            data = data[part]
+        else:
+            raise ToolError(f"'{part}': this value has no parts")
+    return data
+
+
+def t_campaign_brief(a):
+    return run_script("ss-state", ["brief"])
+
+
+def t_campaign_sections(a):
+    name = a.get("file") or "state"
+    data = load(name)
+    rows = [f"# {name}: {age(data)}"]
+    for k, v in data.items():
+        size = len(json.dumps(v, ensure_ascii=False))
+        kind = f"list of {len(v)}" if isinstance(v, list) else ("object" if isinstance(v, dict) else repr(v)[:60])
+        rows.append(f"- {k}: {kind}, {size:,} chars")
+    return "\n".join(rows)
+
+
+def t_campaign_data(a):
+    name = a.get("file") or "state"
+    data = load(name)
+    keys = a.get("keys") or []
+    path = a.get("path") or ""
+    if not keys and not path:
+        raise ToolError("give keys (top-level sections, see campaign_sections) or a path such as fleet.ships.0")
+    head = f"# {name}: {age(data)}\n"
+    if path:
+        return clip(head + json.dumps(dig(data, path), ensure_ascii=False, indent=1))
+    missing = [k for k in keys if k not in data]
+    body = {k: data[k] for k in keys if k in data}
+    note = f"\n# not in {name}: {', '.join(missing)}" if missing else ""
+    return clip(head + json.dumps(body, ensure_ascii=False, indent=1) + note)
+
+
+def t_campaign_events(a):
+    return clip(run_script("ss-state", ["events", int(a.get("count") or 40)]))
+
+
+def t_daily_history(a):
+    return clip(run_script("ss-state", ["history", int(a.get("days") or 30)]))
+
+
+def t_trade_routes(a):
+    args = ["trade"] + ([a["commodity"]] if a.get("commodity") else [])
+    return clip(run_script("ss-state", args))
+
+
+def t_codex(a):
+    kind = a.get("kind")
+    if kind not in ("weapons", "ships", "wings", "hullmods", "systems", "who"):
+        raise ToolError("kind is one of weapons, ships, wings, hullmods, systems, who")
+    query = [q for q in (a.get("query") or []) if str(q).strip()]
+    if kind == "who" and not query:
+        raise ToolError("who needs a query: a ship, weapon, wing or hullmod name or id")
+    args = [kind] + query
+    if a.get("all") and kind != "who":
+        args.append("--all")
+    if kind == "weapons":
+        for flag in ("size", "slot", "sort"):
+            if a.get(flag):
+                args += [f"--{flag}", a[flag]]
+        if a.get("armor"):
+            args += ["--armor", a["armor"]]
+    if kind == "ships":
+        if a.get("size"):
+            args += ["--size", a["size"]]
+        if a.get("sort"):
+            args += ["--sort", a["sort"]]
+        if a.get("detail"):
+            args += ["-v", "--slots"]
+    return clip(run_script("ss-codex", args))
+
+
+def ref_files():
+    if not REF.is_dir():
+        return []
+    return sorted(p for p in REF.rglob("*") if p.is_file() and p.suffix in (".md", ".txt", ".json", ".java", ".kt")
+                  and p.name != ".stamp")
+
+
+def no_reference():
+    return ToolError("the reference is not built yet: start the game once with Gamma Core, or call rebuild_reference")
+
+
+def t_reference_index(a):
+    idx = REF / "INDEX.md"
+    if not idx.is_file():
+        raise no_reference()
+    text = idx.read_text(encoding="utf-8")
+    q = REF / "quests" / "INDEX.md"
+    if q.is_file():
+        text += "\n\n" + q.read_text(encoding="utf-8")[:6000]
+    return clip(text)
+
+
+def inside(rel):
+    p = (REF / str(rel).replace("\\", "/").lstrip("/")).resolve()
+    if p != REF.resolve() and REF.resolve() not in p.parents:
+        raise ToolError("only files inside the reference folder")
+    return p
+
+
+def t_search_reference(a):
+    try:
+        rx = re.compile(a.get("pattern") or "", re.I if not a.get("case_sensitive") else 0)
+    except re.error as e:
+        raise ToolError(f"bad regular expression: {e}")
+    files = ref_files()
+    if not files:
+        raise no_reference()
+    glob = a.get("files") or ""
+    if glob:
+        files = [p for p in files if p.relative_to(REF).match(glob)]
+    out, limit = [], int(a.get("max") or 120)
+    for p in files:
+        try:
+            for i, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if rx.search(line):
+                    out.append(f"{p.relative_to(REF).as_posix()}:{i}: {line[:400]}")
+                    if len(out) >= limit:
+                        return clip("\n".join(out) + f"\n[stopped at {limit} matches]")
+        except OSError:
+            continue
+    return "\n".join(out) or "no matches"
+
+
+def t_read_reference(a):
+    p = inside(a.get("file") or "")
+    if not p.is_file():
+        raise ToolError("no such file; see reference_index")
+    lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+    start = max(1, int(a.get("offset") or 1))
+    n = max(1, min(800, int(a.get("limit") or 300)))
+    body = "\n".join(lines[start - 1:start - 1 + n])
+    more = f"\n[lines {start}-{min(len(lines), start + n - 1)} of {len(lines)}]"
+    return clip(body + more)
+
+
+def t_rebuild_reference(a):
+    return run_script("gen-reference.py", [], timeout=600)[-2000:]
+
+
+def t_hidden_data(a):
+    if not a.get("player_asked"):
+        raise ToolError("hidden data needs the player's explicit permission for this question (player_asked: true)")
+    name = a.get("file")
+    if name not in HIDDEN_FILES:
+        raise ToolError("file is one of " + ", ".join(HIDDEN_FILES))
+    data = load(name)
+    keys = a.get("keys") or []
+    body = {k: data.get(k) for k in keys} if keys else {k: (f"{len(v)} items" if isinstance(v, (list, dict)) else v)
+                                                          for k, v in data.items()}
+    return clip(f"# {name} (hidden data): {age(data)}\n" + json.dumps(body, ensure_ascii=False, indent=1))
+
+
+def schema(props=None, required=None):
+    s = {"type": "object", "properties": props or {}, "additionalProperties": False}
+    if required:
+        s["required"] = required
+    return s
+
+
+RO = {"readOnlyHint": True, "openWorldHint": False}
+TOOLS = [
+    ("campaign_brief", "One-screen summary of the live campaign: date, player, credits, location, fleet, supplies, fuel, "
+                       "course, nearby hostiles, illegal cargo, loot, last events.", schema(), t_campaign_brief),
+    ("campaign_sections", "List the top-level sections of a campaign file with their sizes and the dump age.",
+     schema({"file": {"type": "string", "enum": CAMPAIGN_FILES, "description": "default state"}}), t_campaign_sections),
+    ("campaign_data", "Read sections of a campaign file as JSON. state: screen, player, location, fleet, cargo, currentMarket, "
+                      "dialog, colonies, crises, intel, factions, nexerelin...; world: storage, markets, systems, surveyedPlanets, "
+                      "factionKnowledge, finances, knownSalvage...; catalog: markets seen while docked; combat: the battle now. "
+                      "Use path to go deeper (fleet.ships.0, colonies.Krasivsk.buildMenu).",
+     schema({"file": {"type": "string", "enum": CAMPAIGN_FILES, "description": "default state"},
+             "keys": {"type": "array", "items": {"type": "string"}, "description": "top-level sections"},
+             "path": {"type": "string", "description": "dotted path; list items by index or by name"}}), t_campaign_data),
+    ("campaign_events", "The campaign log: battles, ships gained and lost, market ownership, reputation, colonies, levels.",
+     schema({"count": {"type": "integer", "minimum": 1, "maximum": 800, "description": "newest N, default 40"}}), t_campaign_events),
+    ("daily_history", "Credits, supplies, fuel, fleet points and level by game day.",
+     schema({"days": {"type": "integer", "minimum": 1, "maximum": 400}}), t_daily_history),
+    ("trade_routes", "Best buy-here-sell-there commodity runs from the markets the player has docked at (prices as seen).",
+     schema({"commodity": {"type": "string", "description": "one commodity; empty = top 20 runs"}}), t_trade_routes),
+    ("codex", "Ships, weapons, fighter wings, hullmods and ship systems of the game and the enabled mods, merged by the game's "
+              "rules, with computed DPS, damage to armor and what the player owns. Without a query: only what the player owns. "
+              "who: which factions know a blueprint and their nearest markets.",
+     schema({"kind": {"type": "string", "enum": ["weapons", "ships", "wings", "hullmods", "systems", "who"]},
+             "query": {"type": "array", "items": {"type": "string"}, "description": "names or ids, partial names work"},
+             "all": {"type": "boolean", "description": "the whole database instead of what the player owns"},
+             "size": {"type": "string", "description": "weapons: SMALL/MEDIUM/LARGE; ships: FRIGATE/DESTROYER/CRUISER/CAPITAL"},
+             "slot": {"type": "string", "description": "weapons: BALLISTIC, ENERGY, MISSILE, HYBRID..."},
+             "sort": {"type": "string", "description": "weapons: armorDps, vsArmor, vsShield, dps, range, op, name; ships: name, dp, armor, op, speed"},
+             "armor": {"type": "number", "description": "weapons: target armor, default 1000"},
+             "detail": {"type": "boolean", "description": "ships: every slot and the full stat block"}}, ["kind"]), t_codex),
+    ("reference_index", "What the reference holds: tables of industries, commodities, conditions, items, abilities, bar events, "
+                        "drop sources, skills, mod settings, installed mods and notes on each, crises, bounties, quest rules.",
+     schema(), t_reference_index),
+    ("search_reference", "Regular-expression search over the reference files; returns file:line: text.",
+     schema({"pattern": {"type": "string"},
+             "files": {"type": "string", "description": "glob relative to the reference folder, e.g. industries.md, quests/rules-*.txt"},
+             "case_sensitive": {"type": "boolean"},
+             "max": {"type": "integer", "minimum": 1, "maximum": 500}}, ["pattern"]), t_search_reference),
+    ("read_reference", "Read a reference file by lines.",
+     schema({"file": {"type": "string", "description": "path relative to the reference folder, e.g. mods.md"},
+             "offset": {"type": "integer", "minimum": 1}, "limit": {"type": "integer", "minimum": 1, "maximum": 800}},
+            ["file"]), t_read_reference),
+    ("rebuild_reference", "Rebuild the reference from the game and mod files (after installing or updating mods). Takes ~10 s.",
+     schema(), t_rebuild_reference),
+]
+if HIDDEN:
+    TOOLS.append(("hidden_data", "Hidden data the player's character does not know: every market live (omni-markets), enemy "
+                                 "fleets under the fog of war (omni-battle, omni-combat). Only when the player explicitly asks for it.",
+                  schema({"file": {"type": "string", "enum": HIDDEN_FILES},
+                          "keys": {"type": "array", "items": {"type": "string"}},
+                          "player_asked": {"type": "boolean", "description": "true only if the player allowed hidden data for this question"}},
+                         ["file", "player_asked"]), t_hidden_data))
+BY_NAME = {t[0]: t for t in TOOLS}
+
+
+def send(msg):
+    sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def handle(req):
+    method, rid, params = req.get("method"), req.get("id"), req.get("params") or {}
+    if method == "initialize":
+        want = params.get("protocolVersion")
+        return {"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[0],
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "gamma-core-starsector", "title": "Gamma Core: Starsector data", "version": VERSION},
+                "instructions": INSTRUCTIONS}
+    if method == "ping":
+        return {}
+    if method == "tools/list":
+        return {"tools": [{"name": n, "description": d, "inputSchema": s, "annotations": RO} for n, d, s, _ in TOOLS]}
+    if method == "tools/call":
+        tool = BY_NAME.get(params.get("name"))
+        if not tool:
+            raise LookupError(f"unknown tool {params.get('name')}")
+        try:
+            text = tool[3](params.get("arguments") or {})
+            return {"content": [{"type": "text", "text": text or "(empty)"}], "isError": False}
+        except ToolError as e:
+            return {"content": [{"type": "text", "text": str(e)}], "isError": True}
+        except Exception as e:
+            return {"content": [{"type": "text", "text": f"{type(e).__name__}: {e}"}], "isError": True}
+    if rid is None:
+        return None
+    raise NotImplementedError(method)
+
+
+def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdin.reconfigure(encoding="utf-8")
+    print(f"gamma-core mcp: game {sscodex.GAME}, reference {REF}, hidden data {'on' if HIDDEN else 'off'}", file=sys.stderr, flush=True)
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except ValueError:
+            send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+            continue
+        if not isinstance(req, dict) or "method" not in req:
+            continue
+        rid = req.get("id")
+        try:
+            result = handle(req)
+            if rid is not None:
+                send({"jsonrpc": "2.0", "id": rid, "result": result if result is not None else {}})
+        except LookupError as e:
+            if rid is not None:
+                send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": str(e)}})
+        except NotImplementedError as e:
+            if rid is not None:
+                send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"method not found: {e}"}})
+
+
+if __name__ == "__main__":
+    main()

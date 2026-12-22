@@ -145,6 +145,57 @@ All files go to `Starsector/saves/common/` (the game adds `.data` to every name)
 The game allows a mod about 500 MB of writes per session. Gamma Core skips unchanged files and slows down if
 a session gets very long.
 
+## MCP server: your campaign in any AI client
+
+`ss-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. It gives any MCP client
+(Claude Code, Claude Desktop, Codex, Gemini CLI, Cursor…) the same data the in-game advisor sees. You can
+talk about your campaign in your usual AI chat, with or without the game window, and the client can look up
+your fleet, colonies, markets and every ship and weapon of your mods by itself. It needs only Python, with
+no packages. Every tool is read-only.
+
+| Tool | What it gives |
+|---|---|
+| `campaign_brief` | one-screen summary: date, credits, location, fleet, supplies, fuel, hostiles nearby |
+| `campaign_sections`, `campaign_data` | any section of any dump as JSON, with a path to go deeper (`fleet.ships.0`, `colonies.<name>.buildMenu`) |
+| `campaign_events`, `daily_history` | the campaign log and day-by-day credits, supplies and fleet size |
+| `trade_routes` | the best commodity runs between markets you have docked at |
+| `codex` | ships, weapons, wings, hullmods and systems of the game and your mods, with DPS against armor and what you own; `who` says which factions can build something |
+| `reference_index`, `search_reference`, `read_reference` | industries, items, conditions, skills, mod settings, the mod check and mod notes, quest rules |
+| `rebuild_reference` | rebuild the reference after installing or updating mods |
+
+Hidden data (markets you have not visited, enemies under the fog of war) is off unless you start the
+server with `SS_MCP_HIDDEN=1`. Even then, the client must say the player asked for it.
+
+Add it to your client, using the path to `ss-mcp` in your Gamma Core folder (use `python` instead of `python3`
+on Windows):
+
+```
+# Claude Code
+claude mcp add starsector --scope user -- python3 "/path/to/Starsector/mods/Gamma Core/advisor/tools/ss-mcp"
+# Codex
+codex mcp add starsector -- python3 "/path/to/Starsector/mods/Gamma Core/advisor/tools/ss-mcp"
+# Gemini CLI
+gemini mcp add --scope user starsector python3 "/path/to/Starsector/mods/Gamma Core/advisor/tools/ss-mcp"
+```
+
+Claude Desktop, Cursor and other clients that use a JSON config:
+
+```json
+{
+  "mcpServers": {
+    "starsector": {
+      "command": "python3",
+      "args": ["/path/to/Starsector/mods/Gamma Core/advisor/tools/ss-mcp"]
+    }
+  }
+}
+```
+
+If the server cannot find the game by itself (for example, when it is not in `~/Games/starsector` or the
+default Windows and macOS folders), set `SS_GAME` to the Starsector folder in the server's environment.
+While the game runs, it shows "<advisor name> accessed: …" each time a client reads your campaign;
+`SS_MCP_PING=0` turns that off.
+
 ## Command-line tools
 
 The scripts are in `mods/Gamma Core/advisor/tools/` and work without the game running:

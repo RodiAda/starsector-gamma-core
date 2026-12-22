@@ -1,0 +1,5 @@
+{
+    "plugins": {
+        "rodadaStateDumpCombat": "rodada.statedump.CombatDumper"
+    }
+}

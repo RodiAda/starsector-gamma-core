@@ -1,0 +1,19 @@
+{
+	"id": "rodada_statedump",
+	"name": "Gamma Core",
+	"author": "rodada",
+	"version": "2.1.0",
+	"dependencies": [
+		{
+			"id": "lw_lazylib",
+			"name": "LazyLib"
+		}
+	],
+	"description": "An AI advisor that reads your live campaign: F9 for advice on the current moment, F10 to ask anything. Also writes the campaign state to JSON in saves/common for outside tools. Needs Python 3 and Claude Code, Codex, Gemini CLI or an OpenRouter key.",
+	"gameVersion": "0.98.5a",
+	"utility": "true",
+	"jars": [
+		"jars/statedump.jar"
+	],
+	"modPlugin": "rodada.statedump.StateDumpPlugin"
+}

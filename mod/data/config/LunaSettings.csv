@@ -1,0 +1,44 @@
+fieldID,fieldName,fieldType,defaultValue,secondaryValue,fieldDescription,minValue,maxValue,tab
+sd_hl_header,Highlights,Header,Highlights of what the advisor recommends,,,,,Highlights
+sd_hl_ui,Highlight in menus,Boolean,TRUE,,"Light up options, tabs, buttons, items and ships the last answer names, while its popup is on screen or the answer is pinned (F11).",,,Highlights
+sd_hl_style,Highlight style,Radio,Glow,"Glow, Frame","Glow: text pulses in the highlight colour, buttons glow like on hover, tiles get corner brackets. Frame: the old pulsing cyan frame around everything.",,,Highlights
+sd_hl_text,Light up text,Boolean,TRUE,,"Glow style only. Off: dialog options, tabs and labels get corner brackets instead of changing their text colour.",,,Highlights
+sd_hl_tiles,Mark tiles,Boolean,TRUE,,"Cargo cells, refit picker rows, skills and ship tiles.",,,Highlights
+sd_map_header,Space markers,Header,Markers in space,,,,,Highlights
+sd_hl_map,Markers in space,Boolean,TRUE,,"Only while an answer is pinned (F11): marks the markets, planets, jump points and systems it names, in space and on the map.",,,Highlights
+sd_al_header,Alerts,Header,Alerts the mod raises by itself,,,,,Alerts
+sd_al_enabled,Alerts on,Boolean,TRUE,,"Master switch. Alerts are rules checked in game, no AI call. By default only the ones you should not miss are on.",,,Alerts
+sd_al_sound,Alert sound,Boolean,TRUE,,,,,Alerts
+sd_al_seconds,Alert display time (s),Int,12,,,3,120,Alerts
+sd_al_cooldownDays,Repeat after (days),Int,3,,"An alert whose condition still holds is shown again after this many in-game days.",1,60,Alerts
+sd_al_crit,Critical,Header,Critical (on by default),,,,,Alerts
+sd_al_supplies,Supplies running out,Boolean,TRUE,,,,,Alerts
+sd_al_suppliesDays,Supplies alert at (days left),Int,10,,,1,90,Alerts
+sd_al_fuel,Fuel too low to reach a market,Boolean,TRUE,,"Fuel range is shorter than the way to the nearest market that is not hostile, times the margin below.",,,Alerts
+sd_al_fuelMargin,Fuel margin,Double,1.3,,,1,5,Alerts
+sd_al_pursuit,Stronger hostile fleet chasing you,Boolean,TRUE,,,,,Alerts
+sd_al_pursuitRatio,Pursuit alert at strength ratio,Double,1.0,,"Their strength divided by yours. 1 = as strong as you.",0.1,5,Alerts
+sd_al_artillery,Hostile artillery has you in sight,Boolean,TRUE,,"Industrial Evolution: a hostile watchtower, lighthouse or searchlight sees you, or you enter a system with hostile artillery.",,,Alerts
+sd_al_colonyAttack,Colony under attack,Boolean,TRUE,,"A hostile fleet targets one of your colonies.",,,Alerts
+sd_al_colonyStability,Colony stability critical,Boolean,TRUE,,,,,Alerts
+sd_al_stabilityAt,Stability alert at or below,Int,2,,,0,10,Alerts
+sd_al_opt,Optional,Header,Optional (off by default),,,,,Alerts
+sd_al_cr,Ships with low CR,Boolean,FALSE,,,,,Alerts
+sd_al_crAt,CR alert below (%%),Int,40,,,1,100,Alerts
+sd_al_levelUp,Unspent skill points,Boolean,FALSE,,,,,Alerts
+sd_al_cargoFull,Cargo hold full,Boolean,FALSE,,,,,Alerts
+sd_key_header,Keys,Header,Keys,,,,,Keys
+sd_key_mark,Advice for this moment,Keycode,67,,Default F9.,,,Keys
+sd_key_ask,Chat with the advisor,Keycode,68,,Default F10.,,,Keys
+sd_key_pin,Pin the last answer,Keycode,87,,Default F11. Shift+key moves the pinned panel to the other side.,,,Keys
+sd_adv_header,Advisor,Header,The AI advisor (F9 advice and F10 chat),,,,,Advisor
+sd_adv_name,Advisor name,String,Gamma Core,,"How the advisor is called on screen: popups, chat, autofit variants and the 'accessed' message.",,,Advisor
+sd_adv_lang,Answer language,String,English,,"Any language the model can write, by its English name: English, Russian, German, Spanish, Polish, Japanese... Game names (ships, weapons, buttons) stay in English so highlights still work.",,,Advisor
+sd_adv_autostart,Start the advisor with the game,Boolean,TRUE,,"Launches the bundled advisor (Python) when a campaign loads and stops it when the game closes. It needs Python 3 and the Claude Code CLI signed in.",,,Advisor
+sd_adv_python,Python executable,String,,,"Empty: python3 on Linux and macOS, pyw/pythonw/py/python on Windows. Otherwise the full path to the interpreter.",,,Advisor
+sd_adv_provider,Model provider,Radio,Claude Code,"Claude Code, Codex, Gemini CLI, OpenRouter","Claude Code: the claude CLI, signed in. Codex: OpenAI's codex CLI, signed in with ChatGPT or an API key. Gemini CLI: Google's gemini CLI, signed in. OpenRouter: any model through an API key; with the API address below also any OpenAI-compatible server (Ollama, LM Studio...).",,,Advisor
+sd_adv_model_advice,Model for advice (F9),String,,,"Empty: the provider's default (Claude Code: sonnet; OpenRouter: openrouter/auto; Codex and Gemini: what their CLI uses). Otherwise a model name, e.g. gpt-5, gemini-2.5-flash, anthropic/claude-sonnet-4.5.",,,Advisor
+sd_adv_model_answer,Model for questions (F10),String,,,"Empty: the provider's default (Claude Code: opus). Questions benefit from the strongest model.",,,Advisor
+sd_adv_cli,CLI path,String,,,"Claude Code, Codex and Gemini: empty finds the executable on PATH and in the usual install folders; otherwise its full path.",,,Advisor
+sd_adv_api_key,API key,String,,,"OpenRouter only. Stored in plain text in saves/common/LunaSettings; the OPENROUTER_API_KEY environment variable works too.",,,Advisor
+sd_adv_api_base,API address,String,,,"OpenRouter only. Empty: https://openrouter.ai/api/v1. Any OpenAI-compatible address works, e.g. http://localhost:11434/v1 for Ollama.",,,Advisor

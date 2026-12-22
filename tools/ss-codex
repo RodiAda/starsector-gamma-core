@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+import argparse, json, os, re, sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from sscodex import *  # noqa: E402,F401,F403
+
+
+def cmd_weapons(a):
+    rows, _, _ = weapons_db()
+    have = owned_items("weapon")
+    if a.query:
+        ids = [i for q in a.query for i in match(q, rows, lambda r: r.get("name"))]
+    else:
+        ids = list(rows) if a.all else list(have)
+    out = []
+    for wid in dict.fromkeys(ids):
+        r = analyse_weapon(wid, a.armor)
+        if r is None:
+            out.append({"id": wid, "missing": True})
+            continue
+        if a.size and r["size"] != a.size.upper():
+            continue
+        if a.slot and a.slot.upper() not in r["slot"]:
+            continue
+        out.append(r)
+    out.sort(key=(lambda r: r.get("name", "")) if a.sort == "name" else (lambda r: -(r.get(a.sort) or 0)))
+    if a.json:
+        return print(json.dumps(out, ensure_ascii=False, indent=1))
+    print(f"target armor {a.armor:.0f}. hit = one projectile (MIRV: one submunition; beams: dps/2). vsArmor/armorDps include "
+          "type multiplier (HE x2, KIN x0.5, FRAG x0.25) and armor reduction (min 15%). dps = burst dps, sus = ammo-limited.")
+    for r in out:
+        if r.get("missing"):
+            print(f"?? {r['id']}: not in any enabled weapon_data.csv")
+            continue
+        extra = (f" sus {fmt(r['sustainedDps'])}" if r["sustainedDps"] else "") + \
+                (f" flux/dmg {fmt(r['fluxPerDamage'], 2)}" if r["fluxPerDamage"] else "") + (f" emp {fmt(r['emp'])}" if r["emp"] else "")
+        print(f"{r['name']} [{r['id']}] {r['size']} {r['slot']} {fmt(r['op'])} OP | {r['dtype']} {r['kind']} rng {fmt(r['range'])}"
+              f" | hit {fmt(r['hit'])} dps {fmt(r['dps'])}{extra} | vsArmor {fmt(r['vsArmor'])} armorDps {fmt(r['armorDps'])} vsShield {fmt(r['vsShield'])}")
+        print(f"    {'; '.join(r['notes'])}" + (f" | have: {have_str(r['have'])}" if r["have"] else "") + f" | {r['mod']}")
+        if r["about"]:
+            print(f"    {r['about']}")
+
+
+def cmd_ships(a):
+    hulls = ships_db()
+    have = owned_items("ship")
+    if a.query:
+        ids = [i for q in a.query for i in match(q, hulls, lambda h: ship_name(h["row"].get("id", "")))]
+    elif a.all:
+        ids = list(hulls)
+    else:
+        by_name = {}
+        for hid, h in hulls.items():
+            by_name.setdefault(ship_name(hid), hid)
+        ids = []
+        for nm in have:
+            base = re.sub(r"\s*\(D\)\s*$", "", nm).strip()
+            if base in by_name:
+                ids.append(by_name[base])
+    out = []
+    for hid in dict.fromkeys(ids):
+        s = ship_summary(hid)
+        if not s:
+            continue
+        if a.size and a.size.upper() not in s["size"]:
+            continue
+        s["have"] = {}
+        for nm, h in have.items():
+            if re.sub(r"\s*\(D\)\s*$", "", nm).strip() == s["name"]:
+                for k, v in h.items():
+                    s["have"][k] = s["have"].get(k, 0) + v
+        out.append(s)
+    key = {"name": lambda s: s["name"], "dp": lambda s: -(s["dp"] or 0), "armor": lambda s: -(s["armor"] or 0),
+           "op": lambda s: -(s["op"] or 0), "speed": lambda s: -(s["speed"] or 0)}[a.sort]
+    out.sort(key=key)
+    if a.json:
+        return print(json.dumps(out, ensure_ascii=False, indent=1))
+    for s in out:
+        skin = f" skin of {s['skinOf']}" if s["skinOf"] else ""
+        print(f"{s['name']} [{s['id']}] {s['size']} {s['designation']} | {s['tech']} | {s['mod']}{skin}")
+        print(f"    DP {fmt(s['dp'])} FP {fmt(s['fp'])} sup/mo {fmt(s['suppliesMo'])} | hull {fmt(s['hull'])} armor {fmt(s['armor'])}"
+              f" | flux {fmt(s['flux'])} diss {fmt(s['dissipation'])} | {s['defense']} | speed {fmt(s['speed'])} mass {fmt(s['mass'])}"
+              f" | OP {fmt(s['op'])} bays {fmt(s['bays'])} | peak CR {fmt(s['peakCrSec'])} s")
+        print(f"    system: {s['system']}" + (f" — {s['systemAbout']}" if s["systemAbout"] else ""))
+        print(f"    slots: {', '.join(f'{v}x {k}' for k, v in sorted(s['slots'].items())) or '-'}")
+        if s["builtInMods"] or s["builtInWeapons"] or s["builtInWings"]:
+            print(f"    built-in: {', '.join(s['builtInMods'] + s['builtInWeapons'] + s['builtInWings'])}")
+        if s["hints"]:
+            print(f"    hints: {', '.join(s['hints'])}")
+        if a.slots:
+            for sl in s["slotList"]:
+                if str(sl.get("type", "")).upper() in HIDDEN_SLOTS:
+                    continue
+                print(f"      {sl.get('id')}: {sl.get('size')} {sl.get('type')} {sl.get('mount')} arc {fmt(num(sl.get('arc')))} angle {fmt(num(sl.get('angle')))}")
+        if s["have"]:
+            print(f"    have: {have_str(s['have'])}")
+        if s["about"] and a.verbose:
+            print(f"    {s['about']}")
+
+
+def cmd_wings(a):
+    wings = wings_db()
+    have = owned_items("fighter")
+    fleet_names = owned_items("fighter_name")
+    if a.query:
+        ids = [i for q in a.query for i in match(q, wings, lambda r: wing_name(r.get("id", "")))]
+    else:
+        ids = list(wings) if a.all else list(have) + [w for w in wings if wing_name(w) + " Wing" in fleet_names]
+    out = []
+    for wid in dict.fromkeys(ids):
+        w = wing_summary(wid)
+        if not w:
+            continue
+        w["have"] = dict(have.get(wid, {}))
+        for k, n in fleet_names.get(w["name"] + " Wing", {}).items():
+            w["have"][k] = w["have"].get(k, 0) + n
+        out.append(w)
+    out.sort(key=lambda w: w["name"])
+    if a.json:
+        return print(json.dumps(out, ensure_ascii=False, indent=1))
+    for w in out:
+        print(f"{w['name']} [{w['id']}] {w['role']} | {fmt(w['op'])} OP x{fmt(w['num'])} refit {fmt(w['refit'])} s | hull {fmt(w['hull'])}"
+              f" armor {fmt(w['armor'])} speed {fmt(w['speed'])} {w['defense'] or ''} | {w['mod']}")
+        print(f"    weapons: {', '.join(w['weapons']) or '-'}" + (f" | have: {have_str(w['have'])}" if w["have"] else ""))
+
+
+def cmd_hullmods(a):
+    mods = hullmods_db()
+    have = {k: v for k, v in owned_items("special").items() if k in mods}
+    ids = [i for q in a.query for i in match(q, mods, lambda r: r.get("name"))] if a.query else (list(mods) if a.all else list(have))
+    out = []
+    for mid in dict.fromkeys(ids):
+        m = hullmod_summary(mid)
+        if not m or (m["hidden"] and not a.query):
+            continue
+        m["have"] = have.get(mid, {})
+        out.append(m)
+    out.sort(key=lambda m: m["name"])
+    if a.json:
+        return print(json.dumps(out, ensure_ascii=False, indent=1))
+    for m in out:
+        print(f"{m['name']} [{m['id']}] OP {'/'.join(fmt(c) for c in m['cost'].values())} (F/D/C/Cap) | {', '.join(m['tags'])} | {m['mod']}"
+              + (f" | have: {have_str(m['have'])}" if m["have"] else ""))
+        print(f"    {(m['short'] or m['desc'])[:300]}")
+
+
+def cmd_systems(a):
+    sys_rows = systems_db()
+    ids = [i for q in a.query for i in match(q, sys_rows, lambda r: r.get("name"))] if a.query else list(sys_rows)
+    for sid in dict.fromkeys(ids):
+        r = sys_rows[sid]
+        flags = [k for k in ("toggle", "noShield", "noFiring", "noVent", "isPhaseCloak", "hardFlux") if str(r.get(k, "")).upper() == "TRUE"]
+        print(f"{r.get('name', sid)} [{sid}] uses {r.get('max uses') or '∞'} regen {r.get('regen') or '-'} active {r.get('active') or '-'}"
+              f" cooldown {r.get('cooldown') or '-'} flux/use {r.get('flux/use') or '-'} {' '.join(flags)} | {r['_mod']}")
+        t = desc_text(sid, "SHIP_SYSTEM")
+        if t:
+            print(f"    {re.sub(r'\s+', ' ', t)[:400]}")
+
+
+def cmd_who(a):
+    candidates = []
+    for q in a.query:
+        for i in match(q, ships_db(), lambda h: ship_name(h["row"].get("id", ""))):
+            candidates.append(("ship", i, ship_name(i), strlist(ships_db()[i]["row"].get("tags"))))
+        for i in match(q, weapons_db()[0], lambda r: r.get("name")):
+            candidates.append(("weapon", i, weapons_db()[0][i].get("name", "").strip(), strlist(weapons_db()[0][i].get("tags"))))
+        for i in match(q, wings_db(), lambda r: wing_name(r.get("id", ""))):
+            candidates.append(("fighter", i, wing_name(i), strlist(wings_db()[i].get("tags"))))
+        for i in match(q, hullmods_db(), lambda r: r.get("name")):
+            candidates.append(("hullmod", i, hullmods_db()[i].get("name"), strlist(hullmods_db()[i].get("tags"))))
+    world = load_dump("world") or {}
+    markets = world.get("markets") or []
+    facs = factions_db()
+    live = faction_knowledge(world).get("factions") or {}
+    player = faction_knowledge(world).get("playerFaction", "player")
+    live_key = {"ship": "ships", "weapon": "weapons", "fighter": "fighters", "hullmod": "hullmods"}
+    names = {fid: str(fd.get("displayName", fid)) for fid, fd in facs.items()}
+    names.update({fid: str(fd.get("name", fid)) for fid, fd in live.items()})
+
+    def owner_of(m):
+        f = str(m.get("faction", "")).lower()
+        for fid, nm in names.items():
+            if f in (fid.lower(), nm.lower()):
+                return fid
+        return f
+
+    for m in markets:
+        m["_fid"] = owner_of(m)
+    if not live:
+        print("(no live faction knowledge in the world dump yet: static .faction files only, player-learned blueprints and Nexerelin changes unknown)")
+    for kind, iid, name, tags in candidates:
+        bp = [t for t in tags if t.endswith("_bp") or t.endswith("_package")]
+        print(f"{name} [{iid}] {kind} | blueprint tags: {', '.join(bp) or '-'}")
+        knowers = {}
+        for fid, fd in facs.items():
+            if fid in live:
+                continue
+            how = faction_knows(fd, kind, iid, tags)
+            if how:
+                knowers[fid] = how + ", static"
+        for fid, fd in live.items():
+            if iid in (fd.get(live_key[kind]) or []):
+                prio = iid in (fd.get("priority" + live_key[kind].capitalize()) or [])
+                knowers[fid] = "live" + (", priority" if prio else "")
+        if player in knowers:
+            print(f"    YOU ({names.get(player, player)}) know this blueprint: build it at your colonies (custom production / orbital works)")
+            knowers.pop(player)
+        elif live:
+            print("    you do not know this blueprint")
+        if not knowers:
+            print("    no other faction knows it (drop/salvage/special only)")
+            continue
+        hidden = 0
+        for fid, how in sorted(knowers.items(), key=lambda kv: min([m.get("distanceLY") or 1e9 for m in markets if m.get("_fid") == kv[0]] or [1e9])):
+            nm = names.get(fid, fid)
+            mk = sorted((m for m in markets if m.get("_fid") == fid), key=lambda m: m.get("distanceLY") or 1e9)
+            if not mk and not a.all_factions:
+                hidden += 1
+                continue
+            ms = "; ".join(f"{m['name']} {m.get('distanceLY')} LY{' HOSTILE' if m.get('hostile') else ''}"
+                           f"{' free port' if m.get('freePort') else ''}{' mil' if any('Military' in i or 'High Command' in i for i in m.get('industries') or []) else ''}"
+                           for m in mk[:a.markets])
+            print(f"    {nm} [{fid}] ({how})" + (f": {ms}" if ms else ""))
+        if hidden:
+            print(f"    +{hidden} factions without markets (bounties, derelicts, mod enemies): --all-factions")
+
+
+def main():
+    if os.path.basename(sys.argv[0]) == "ss-weapons":
+        sys.argv.insert(1, "weapons")
+    ap = argparse.ArgumentParser(description="Starsector codex from game and enabled mod files, merged in game load order (rules from TriOS).")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def common(p, sorts=None, default=None):
+        p.add_argument("query", nargs="*", help="ids or name parts; empty = what you own (fleet, storage, cargo, current market)")
+        p.add_argument("--all", action="store_true", help="whole database")
+        p.add_argument("--json", action="store_true")
+        if sorts:
+            p.add_argument("--sort", default=default, choices=sorts)
+        return p
+
+    p = common(sub.add_parser("weapons"), ["armorDps", "vsArmor", "vsShield", "dps", "range", "op", "name"], "armorDps")
+    p.add_argument("--armor", type=float, default=1000)
+    p.add_argument("--size")
+    p.add_argument("--slot")
+    p = common(sub.add_parser("ships"), ["name", "dp", "armor", "op", "speed"], "dp")
+    p.add_argument("--size", help="FRIGATE/DESTROYER/CRUISER/CAPITAL")
+    p.add_argument("--slots", action="store_true", help="list every weapon slot")
+    p.add_argument("-v", "--verbose", action="store_true")
+    common(sub.add_parser("wings"))
+    common(sub.add_parser("hullmods"))
+    common(sub.add_parser("systems"))
+    p = sub.add_parser("who", help="which factions know a ship/weapon/wing/hullmod, with their nearest markets")
+    p.add_argument("query", nargs="+")
+    p.add_argument("--markets", type=int, default=4)
+    p.add_argument("--all-factions", action="store_true")
+    a = ap.parse_args()
+    {"weapons": cmd_weapons, "ships": cmd_ships, "wings": cmd_wings, "hullmods": cmd_hullmods,
+     "systems": cmd_systems, "who": cmd_who}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,121 @@
+# State Dump — how the repository works
+
+A Starsector mod (Java) writes the state of the running campaign to JSON. Python tools read those files
+together with the game's and the mods' data. The in-game advisor (F9 / F10) is built on top of the same files.
+Before adding a feature, find where it is already done: below, every task has **one** place. No duplicates —
+that is the project's rule.
+
+Code and the strings in it are in English, without comments (docstrings in Python are fine).
+User-visible translations are the advisor's job (it answers in the language set in LunaLib).
+
+## Data flow
+
+```
+game + mod (src/, Java)
+   └─ saves/common/claude_*.json.data      ← only through Store.write / writeSplit
+        └─ tools/sscodex.py                 ← the only loader and parser
+             ├─ ss-state     (live state summary, CLI)
+             ├─ ss-codex     (weapons, ships, "where to buy" reference, CLI)
+             ├─ gen-reference.py → reference/*.md|json   (static reference)
+             └─ ss-advisor   (F9 and in-game chat → model provider → answer back into the game)
+                   └─ llm.py (Claude Code, Codex, Gemini CLI, OpenRouter / OpenAI-compatible API)
+```
+
+The game appends `.data` to every file name it writes; the code writes `claude_x.json`.
+File names keep the `claude_` prefix for compatibility; what the player sees is the advisor name from LunaLib.
+
+## The mod (src/rodada/statedump)
+
+### Framework
+| Class | Role |
+|---|---|
+| `StateDumpPlugin` | entry point: on load registers listeners and the script; writes state, the catalog and events before a save |
+| `StateDumpScript` | frame loop: state every 3 s, the world block every 60 s (world, catalog.flush when not docked, omni markets at most every 5 min, diag) |
+| `Store` | **all** disk writes. A 500 MB budget per session; past 40 % it slows the periodic dumps. Unchanged text (by hashCode) is not written again. `writeSplit` moves keys over 3000 characters to `name_part_<key>.json` and lists them in `parts`; `readSplit` reads such a file back |
+| `Json` | shared helpers: `put` (a section with its error caught → `"error: …"`), `stacks` (cargo), `where`, `nearestSystem` (by hyperspace coordinates) |
+| `Diag` | counts swallowed exceptions and cut lists → `claude_diag.json`. Every `catch` with an empty body calls `Diag.swallow(e)`, every limit `Diag.note`. **New catches and limits follow the same pattern** |
+| `Refl` → `reflect/ReflImpl` | reflection over the obfuscated UI. `ReflImpl` is loaded by its own classloader, so the method names match: a facade, not a duplicate |
+| `Cfg`, `LunaBridge` | LunaLib settings (`mod/data/config/LunaSettings.csv`, keys `sd_*`). `Cfg.advisorName()` is the advisor's on-screen name (default Gamma Core), `advisorIcon()` the matching AI core sprite from the game |
+| `Advisor` → `reflect/Proc` | starts the advisor: when a campaign loads, the mod runs `advisor/tools/ss-advisor --attached` from the mod folder (Python found per OS or from the setting) and keeps its stdin open; when the game exits the pipe closes and the advisor quits. Changed settings restart it on the next save load. `Proc` goes through the same classloader as `ReflImpl` because the game forbids `ProcessBuilder` and `java.io.File` to mods. On game start it writes `claude_loaded_mods.json` (mod id → folder) |
+
+### What is written and by whom
+| File | Who | What |
+|---|---|---|
+| `claude_state` | `StateDumper` + sections | screen, player, fleet, cargo, current market, dialog, colonies, crises, intel, factions (relations, wars), Nexerelin… Root keys are in `StateDumper.build`. The heavy colony fields (buildMenu, industryOptions, terraforming, commRelay, modStorages, ruinedInfra, conditionTexts — 90 % of the size) live in the root key `colonyPlans` {colony name: fields}: rebuilt when industries, size or conditions change or every 3 min, and the loader merges it back into `colonies[]`. The Boggled logger is lowered to WARN meanwhile — otherwise it writes ~100 lines per rebuild and rotates the game log |
+| `claude_mark` | `StateDumper` | a copy of state on F9 (the moment the question is about) |
+| `claude_world` | `WorldDumper` + sections | the slow part: systems, planets, storages (`storage` is the **only** source of the player's storages), markets, remote prices, AoTD research, Ship Mastery, `factionKnowledge` (the **only** source of blueprints, by id) … |
+| `claude_catalog` (+`_partN`) | `MarketCatalog` | market snapshots taken while docked, kept between sessions. All markets are in `_part1.._partN`; a market's shard is fixed by the hash of its id, so docking rewrites one shard and the root stays small. Written on undock and on save. The player's storage and colony stockpiles are **not** in a snapshot: they are in `world.storage` |
+| `claude_events` | `EventLog` | event log (last 800): the root holds the newest ≤200, older ones are the part `eventsArchive` (rewritten about every 150 events); `dailyHistory` at most once a minute, `monthlyHistory`. The loader joins them back into `events` |
+| `claude_combat` | `CombatDumper` | the battle now: own ships, visible enemies, damage (`CombatStats`) |
+| `claude_battles`, `claude_battle_history` | `CombatStats` | battle results and running stats per ship and loadout |
+| `claude_omni_*` | `OmniDumper`, `CombatDumper.buildOmni` | **cheat data**: every market live, enemies under the fog of war and reserves. Only an addition to the normal files. The advisor reads it only when the question starts with `!` |
+| `claude_ref_hullmods`, `claude_ref_skills` | `RefDumper` | hullmod and skill texts with the numbers filled in (taken from the game only) |
+| `claude_question` / `claude_chat` / `claude_advice` / `claude_goal` | `ChatWindow`, `ChatLog` ↔ `ss-advisor` | the question from the game, the conversation, the answer, the campaign goal |
+| `claude_loaded_mods` | `Advisor` | mod id → folder of every enabled mod, so the tools pick the folder the game really loaded |
+| `claude_diag` | `Diag` | where the mod lost data this session; `topWriters` — which files used the write budget (written even without errors once 20 %+ of the budget is used) |
+
+### In-game interface
+`ChatWindow`/`ChatHostDialog`/`Panel` — the chat window. `Toast` — the answer popup.
+`Highlighter`, `MapMarkers` — highlight what the advisor named, in the UI and on the map.
+`Alerts` — warnings (supplies, fuel, pursuit, CR…). `CoreHook` + `FitInstaller`
+put a suggested loadout into the refit screen's autofit list. `ShiftDigitFix` works around
+LWJGL turning Shift+digit into the wrong key.
+
+## Tools (tools/)
+
+The mod starts the advisor with the campaign: `build.sh` copies `ss-advisor`, `llm.py`, `sscodex.py`,
+`gen-reference.py`, `ss-state`, `ss-codex` and `reference/` into `mods/Gamma Core/advisor/`; the log is
+`mods/Gamma Core/advisor.log`. Script changes take effect after `./build.sh` and a game restart. A second
+instance does not start (the lock is the port 127.0.0.1:47611). Settings are in the LunaLib tab "Advisor":
+name, language, provider, models, autostart, Python path, CLI path, API key and address.
+Cross-platform rules: paths only through `sscodex`, files and subprocesses in UTF-8, executables found by
+`llm.executable()`, subprocesses without a console window on Windows (`NO_WINDOW`).
+
+### sscodex.py — the one place for everything shared
+- **Mods:** `mod_list()` — enabled mods in the game's load order (sortString/name, vanilla last). Several folders with one id: the one in `claude_loaded_mods.json` (else in `starsector.log`), else the newest. `sources()` and `override_order()` walk in the two directions.
+- **Merging data by the game's rules** (checked against TriOS `game_data_merge.dart`): in CSV the first source wins; `.wpn/.ship/.skin/.faction` are deep-merged over vanilla, the last mod wins. CSV rows whose first cell starts with `#` are comments. `read_csv`, `merged_csv`, `merged_json`.
+- **Databases:** `weapons_db`, `ships_db` (skins resolved over the base hull), `variants_db`, `wings_db`, `hullmods_db`, `systems_db`, `factions_db`, `industries_db`, `descriptions`, `module_hulls`.
+- **Calculations:** `weapon_derived` (DPS by the game's formulas, MIRV from `.proj`, linked barrels), `analyse_weapon` (damage vs armor), `ship_summary`, `wing_summary`, `hullmod_summary`, `ship_name`/`weapon_name`/….
+- **Paths:** `GAME` (root: mods, saves), `CORE` (data, starfarer.api.zip: the root on Linux, `starsector-core` on Windows, `Contents/Resources/Java` on macOS), `COMMON`, `GAME_LOG`. Taken from `SS_GAME`/`SS_CORE`/`SS_COMMON` that the mod passes, otherwise searched for.
+- **Dumps:** `DUMPS`, `load_dump(name)`, `load_json(path)` — joins parts and shards, merges `colonyPlans` into colonies and `eventsArchive` into events. A file the game is rewriting at that moment is read again; a part that stays unreadable is listed in `unavailableParts` instead of silently vanishing.
+- **Player:** `owned_items()` (fleet, storage, cargo, market), `player_blueprints()`, `faction_knowledge()`, `faction_knows()`.
+
+New shared logic goes here, not into a separate tool.
+
+### llm.py — model providers
+`provider()` (`SS_ADVISOR_PROVIDER`: claude, codex, gemini, openrouter), `models()` (advice, answer, routing;
+empty = the CLI's default), `run()` returns one `Result` (text, subtype, turns, reads, found) for every
+provider, `quick()` is a call without tools. Claude Code: `claude -p` with Read/Grep/Glob. Codex:
+`codex exec --sandbox read-only --ephemeral --json -o`. Gemini: `gemini -p --approval-mode plan -o json`.
+Codex and Gemini get the system rules at the top of the prompt. OpenRouter (or any OpenAI-compatible
+address in `SS_ADVISOR_API_BASE`): `/chat/completions` with three read-only tools (`read_file`, `grep`,
+`list_files`) confined to the advisor's data folder. A new provider is one more branch in `run()`.
+
+### The rest
+- `ss-state [state|world|catalog|events|combat|diag|brief|trade|history] [top-level keys…]` — reads the dumps (`ss-state world storage`). `omni-*` files open only with `--ok`. Every call writes `claude_ping`, and the game shows "<advisor name> accessed: …"; `SS_NO_PING=1` turns it off.
+- `ss-codex weapons|ships|wings|hullmods|systems|who` — the reference. Without a query it shows only what the player has. Check loadout advice against it, not against memory.
+- `gen-reference.py` → `reference/`. Regenerated by itself when mods or code change (`ss-advisor.reference_stamp`). By hand: `python3 tools/gen-reference.py`. It also writes `skills.md`, `quests/` and `INDEX.md`. `bounties.md`, `crises.md` and `command_tabs.md` are written by hand (from the game's code): the generator does not touch them, edit them directly.
+- `ss-advisor` — the advisor: watches `claude_question` and `claude_mark`, builds the context (`build_context`, `prepare_files` → `<cache>/ss-advisor/data`), calls the provider through `llm.py`, writes the answer to `claude_chat`/`claude_advice`. By hand: `ss-advisor --ask "question"`, `ss-advisor --once` (advice for the last F9).
+
+## Build and checks
+
+```
+./build.sh          # only with the game CLOSED: overwrites mods/Gamma Core
+```
+`build.sh` takes the dependency jars from the mod folders `sscodex.mod_list()` picks. A new dependency is
+added by id to `MODS`. With the game running, check compilation with the same `javac` into another folder.
+
+After changes:
+- `ss-state brief`, `ss-codex weapons reaper`, `python3 tools/gen-reference.py`.
+- Compare `reference/*.json` with a copy taken before the change (they are generated, not in git): no ids or fields lost.
+- In game, `ss-state diag` shows where the mod swallowed errors or cut a list, and `topWriters`.
+- Write budget: the game refuses `writeTextFileToCommon` after 524,288,000 characters per session. `Store` slows the periodic dumps x3/x10/x40 at 40/60/80 % and stops them at 90 %. If dumps are stale, look at `writeBudgetUsed%` in state and `topWriters` in diag, and cut the biggest writer instead of raising the limit.
+
+Commit only when asked.
+
+## Decisions not to revisit
+- Blueprints — only `world.factionKnowledge` (ids). Names come from the reference. The `blueprints` section and the `known` field were removed on purpose.
+- Storages — only `world.storage`. `state.currentMarket` keeps the storage because it is fresher while docked. The catalog does not keep storages.
+- Factions — only `state.factions`. `world.factionPower` was removed as a duplicate.
+- `claude_omni_combat` holds only what `claude_combat` lacks.
+- The overlap of `omni_markets` and `catalog` is not a duplicate: live versus seen.

@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+import json, os, sys, time
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import sscodex  # noqa: E402
+
+d = sscodex.COMMON
+commands = {k for k in sscodex.DUMPS if not k.startswith("ref-")} | {"brief", "trade", "history"}
+
+
+def load(name):
+    p = sscodex.dump_path(name)
+    return (p, sscodex.load_json(p)) if p else (None, None)
+
+
+def ping(what):
+    try:
+        with open(os.path.join(d, "claude_ping.json.data"), "w", encoding="utf-8") as f:
+            json.dump({"millis": int(time.time() * 1000), "what": what}, f)
+    except OSError:
+        pass
+
+
+def need(name):
+    p, s = load(name)
+    if s is None:
+        sys.exit(f"no {name} file yet: is the game running with Gamma Core enabled?")
+    return p, s
+
+
+def age(s):
+    return f"{time.time() - s['dumpedAtMillis'] / 1000:.0f}s ago" if s.get('dumpedAtMillis') else 'at an unknown time'
+
+
+def brief():
+    _, s = need("state")
+    pl, f, L = s["player"], s["fleet"], s["location"]
+    lg = s.get("logistics") or {}
+    print(f"[{age(s)}] {s['gameDate']}{' PAUSED' if s.get('paused') else ''} | {pl['name']} lvl {pl['level']} (xp to next {pl.get('xpToNextLevel')}) SP {pl['storyPoints']} skillpts {pl['skillPoints']} | {pl['credits']:,} cr")
+    print(f"at: {L.get('where')} | dialog: {L.get('interactingWith')} | transponder {'ON' if L.get('transponderOn') else 'OFF'}")
+    print(f"fleet {f['fleetPoints']} FP, {len(f['ships'])} ships | supplies {f['supplies']} ({lg.get('daysOfSupplies')} d) | fuel {f['fuel']}/{f['maxFuel']} ({lg.get('rangeLY')} LY) | crew {f['crew']}/{f['maxPersonnel']} marines {f['marines']} | cargo {f['cargoUsed']}/{f['cargoMax']}")
+    if lg.get("daysUntilFleetFullyReady"):
+        print(f"fleet fully repaired in ~{lg['daysUntilFleetFullyReady']} d")
+    r = s.get("route")
+    if r:
+        print(f"course: {r['target']} {r.get('distanceLY')} LY, ~{r.get('daysApprox')} d, fuel left {r.get('fuelAfterArrival')}, supplies left {r.get('suppliesAfterArrival')} {r.get('WARNING', '')}")
+    hostile = [x for x in L.get("visibleFleetsNearby", []) if x.get("hostile")]
+    if hostile:
+        print("hostiles: " + "; ".join(f"{x['name']} {x['fleetPoints']}FP @{x['distance']}" for x in hostile[:6]))
+    sm = s.get("smuggling") or {}
+    if sm.get("illegalInYourCargo"):
+        print("ILLEGAL here: " + ", ".join(f"{x['commodity']} x{x['qty']}" for x in sm["illegalInYourCargo"]) + f" | patrols visible {len(sm.get('visiblePatrols', []))}")
+    if s.get("loot"):
+        lt = s["loot"]
+        print(f"loot from {lt.get('source')} (opened {lt.get('shownSecondsAgo', '?')}s before dump; 'remaining' is stale while the grid is open)")
+        ch = lt.get("playerCargoChangeSinceOpen")
+        if ch:
+            print("  player cargo since open: " + ", ".join(f"{k} {v:+d}" for k, v in ch.items()))
+    for r in (s.get("dialog") or {}).get("recoverableDerelicts") or []:
+        print(f"recoverable: {r['hull']} ({r['size']}, {r['condition']}, ~{r['expectedDMods']} dmods, DP {r['dp']}, {r['suppliesPerMonth']} sup/mo, value {r['baseValue']})")
+    if s.get("postBattle"):
+        print("post-battle dialog open")
+    _, e = load("events")
+    if e:
+        for x in e["events"][-5:]:
+            print(f"  {x['date']}: {x['event']}")
+
+
+def trade(args):
+    omni = "--ok" in args
+    args = [a for a in args if a != "--ok"]
+    want = " ".join(args).lower()
+    if omni:
+        _, src = need("omni-markets")
+        markets = src["markets"]
+        print("# source: LIVE omniscient prices for all markets")
+    else:
+        _, src = need("catalog")
+        markets = list(src["markets"].values())
+        print(f"# source: catalog of {len(markets)} docked markets (prices as of seenDate)")
+    _, st = load("state")
+    free = (st["fleet"]["cargoMax"] - st["fleet"]["cargoUsed"]) if st else None
+    rows = {}
+    for m in markets:
+        for c in m.get("commodities", []):
+            if want and want not in c["name"].lower() and want not in c.get("id", ""):
+                continue
+            rows.setdefault(c["name"], []).append((m, c))
+    out = []
+    for name, lst in rows.items():
+        buys = [(c["buy100Total"] / 100, m, c) for m, c in lst if c.get("available", 0) >= 10]
+        sells = [(c["sell100Total"] / 100, m, c) for m, c in lst]
+        if not buys or not sells:
+            continue
+        b = min(buys, key=lambda x: x[0])
+        s_ = max(sells, key=lambda x: x[0])
+        if s_[1] is b[1]:
+            continue
+        profit = s_[0] - b[0]
+        out.append((profit, name, b, s_))
+    out.sort(key=lambda x: -x[0])
+    for profit, name, b, s_ in out[: (20 if not want else 5)]:
+        bi = " ILLEGAL" if b[2].get("illegal") else ""
+        si = " ILLEGAL" if s_[2].get("illegal") else ""
+        seen = lambda m: f" (seen {m['seenDate']})" if "seenDate" in m else f" {m.get('distanceLY')}LY"
+        line = f"{name}: buy {b[1]['name']}{bi}{seen(b[1])} ~{b[0]:.0f}/u (avail {b[2].get('available')}) -> sell {s_[1]['name']}{si}{seen(s_[1])} ~{s_[0]:.0f}/u = +{profit:.0f}/u"
+        if free:
+            line += f", x{free} free cargo ≈ +{profit * free:,.0f}"
+        print(line)
+    print("# per-unit prices averaged over a 100-unit lot, open market tariff included; black market prices differ and add suspicion")
+
+
+def history(args):
+    _, e = need("events")
+    h = e.get("dailyHistory", [])
+    n = int(args[0]) if args else 30
+    for x in h[-n:]:
+        print(f"{x['date']}: {x['credits']:>10,} cr | sup {x['supplies']} fuel {x['fuel']} | {x['fleetPoints']} FP lvl {x['level']}")
+
+
+args = sys.argv[1:]
+kind = args.pop(0) if args and args[0] in commands else "state"
+if os.environ.get("SS_NO_PING") != "1" and (not kind.startswith("omni") or "--ok" in args):
+    ping(kind if not kind.startswith("omni") else "omniscient data")
+if kind == "brief":
+    brief(); sys.exit()
+if kind == "trade":
+    trade(args); sys.exit()
+if kind == "history":
+    history(args); sys.exit()
+if kind.startswith("omni") and "--ok" not in args:
+    sys.exit("omniscient data: read only with the player's explicit permission for this question (add --ok)")
+args = [a for a in args if a != "--ok"]
+p, s = need(kind)
+if kind == "events":
+    n = int(args[0]) if args else 40
+    print(f"# {p} (player {s.get('player')})")
+    for e in s["events"][-n:]:
+        det = f"  {json.dumps(e['details'], ensure_ascii=False)}" if "details" in e else ""
+        print(f"{e['date']}: {e['event']}{det}")
+    sys.exit()
+print(f"# {p}\n# dumped {age(s)} ({s.get('reason', kind)}), game date {s.get('gameDate', '-')}")
+out = {k: s.get(k) for k in args} if args else s
+print(json.dumps(out, ensure_ascii=False, indent=1))

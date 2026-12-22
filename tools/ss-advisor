@@ -1,0 +1,1389 @@
+#!/usr/bin/env python3
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sscodex  # noqa: E402
+import llm  # noqa: E402
+
+COMMON = Path(sscodex.COMMON)
+REF = Path(__file__).resolve().parent.parent / "reference"
+MARK = COMMON / "claude_mark.json.data"
+WORLD = COMMON / "claude_world.json.data"
+CATALOG = COMMON / "claude_catalog.json.data"
+EVENTS = COMMON / "claude_events.json.data"
+OMNI_BATTLE = COMMON / "claude_omni_battle.json.data"
+QUESTION = COMMON / "claude_question.json.data"
+CHAT = COMMON / "claude_chat.json.data"
+MODEL, QA_MODEL, ROUTER_MODEL = llm.models()
+F9_MAX_TURNS = int(os.environ.get("SS_ADVISOR_F9_TURNS", "5"))
+GOAL = COMMON / "claude_goal.json.data"
+LIVE_HULLMODS = COMMON / "claude_ref_hullmods.json.data"
+LIVE_SKILLS = COMMON / "claude_ref_skills.json.data"
+BATTLES = COMMON / "claude_battles.json.data"
+BATTLE_HISTORY = COMMON / "claude_battle_history.json.data"
+OMNI_FILES = ["claude_omni_markets.json.data", "claude_omni_battle.json.data", "claude_omni_combat.json.data"]
+MEMORY_LIMIT = 40
+LANG = os.environ.get("SS_ADVISOR_LANG", "English").strip() or "English"
+WORKDIR = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ss-advisor"
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+SINGLETON_PORT = 47611
+
+
+DATA = WORKDIR / "data"
+MAX_MESSAGES = 300
+LIMIT = 350000
+
+COMMON_RULES = """You are a co-pilot for the player's Starsector campaign (Nexerelin, Second-in-Command, Starship Legends,
+Industrial Evolution, AoTD and other mods). Use the game data in the prompt and the files; when you fall back on
+general game knowledge, say so. Write in {lang}, whatever language the player uses.
+Each line starts with "- ". Plain text only: no headings, no bold or italics, no asterisks or backticks, no preamble, no closing remark.
+
+Standing rules:
+- Never suggest selling all Heavy Machinery: keep 40 to 50 for salvage and surveys; sell only the surplus.
+- Black market trades with the transponder on cost reputation; illegal cargo with the transponder on risks customs.
+- Do not recommend trading with or docking at factions hostile to the player.
+- The flagship is flown by the player; officers' skills matter for the ship they captain.
+- AI cores captain only automated ships. Before advising a core or an officer for a ship, read its captainSlot
+  (fleet, storage): "AI core only" or "human officer only". Never suggest a core for a crewed ship.
+- Second-in-Command replaces the player's skill tree. The player has only 14 combat skills (state.player.skillTree,
+  marked [player] in reference/skills.md): no tiers and no prerequisites, any order, 1 skill point each (Systems
+  Expertise and Missile Specialization 2), 1 point every 2nd level. Never recommend the vanilla Leadership, Technology
+  or Industry skills (Crew Training, Officer Training/Management, Best of the Best, Support Doctrine, Tactical Drills,
+  Coordinated Maneuvers, Wolfpack Tactics, Fighter Uplink, Carrier Group, Navigation, Sensors, Electronic Warfare,
+  Flux Regulation, Phase Coil Tuning, Neural Link, Cybernetic Augmentation, Automated Ships, Bulk Transport,
+  Salvaging, Field Repairs, Containment Procedures, Makeshift Equipment, Hull Restoration, Derelict Operations) to the
+  player or an officer: they cannot be taken; skills with "availability" in game-skills.json are such. Their effects come
+  from executive officer aptitudes (fleet.secondInCommand, reference/skills.md). Player level perks are automatic
+  (skillTree levelPerks), not picks.
+- Quests and missions: the intel text alone does not explain how a quest works. For "how do I do / find / win" a
+  quest, look it up: reference/quests/INDEX.md maps the intel type (state intel "type") to its rules prefix and source;
+  grep reference/quests/rules-*.txt for that prefix (conditions show which flags open each option, scripts show what
+  sets them) and read the mission source for stages, variations, where objects spawn and how a battle is set up
+  (allowed ships, penalties, win/lose conditions, whether losing can be retried). Match the quest's current state with
+  its flags in world-modState.json (memoryFlags, sectorAll). Say what step comes next and what unlocks it; alternative
+  paths too. Do not give the exact position of an undiscovered objective without hidden-data permission: describe the
+  kind of place the code picks (e.g. "inside an asteroid belt", "hidden, away from the star") and how to search
+  (Active Sensor Burst, Neutrino Detector for "neutrino" tagged entities).
+- In combat (combat.json), own ships' specialModifiers list stat changes from outside hullmods and skills (scenario
+  or mod effects, e.g. a quest battle's penalties) and battleFlags the scenario's markers; use them to explain why a
+  ship is weak and what not to deploy.
+- Officers level up by choosing among a few combat skills the game offers. When an officer has levelUpChoices, pick
+  one of exactly those; without it, give a short priority order of combat skills for that ship, not a single "take X".
+- Hullmods: recommend only those in blueprints.hullmods (known to the player) or built into the hull;
+  if a better one is not known yet, say it must be learned first. blueprints also lists the weapons, fighters
+  and ships the player can produce.
+- Skills: recommend only skills marked "can take now" in state.player.skillTree for an immediate pick; others only
+  as a plan, with how many points they need. Effects of any skill, mod skills included, are in game-skills.json (exact
+  in-game text); Second-in-Command aptitudes of all mods are in reference/skills.md.
+- Autofit: whenever you recommend a complete loadout for one ship, also add one line per ship (max 4) before the
+  HIGHLIGHT line: FIT: {{"ship":"<exact ship name>","name":"<2-3 word label>","weapons":{{"<slot id>":"<weapon id>"}},
+  "wings":["<wing id>"],"hullmods":["<hullmod id>"],"vents":N,"caps":N}} as one line of valid JSON. Slot ids are the
+  first token of refitShip.slots / loadout.slots entries (e.g. "WS 001"); weapon ids are in [brackets] in
+  loadout.slots, cargo, availableWeapons and the reference files; names work too if you lack the id. List every slot
+  you want filled, only weapons that fit the slot's size and type, keep OP within the ship's max, and leave s-mods,
+  built-ins and d-mods out (they stay). "hullmods" REPLACES the ship's hullmods: list every
+  non-built-in hullmod the ship should keep, not only new ones; an empty list keeps the current hullmods unchanged. The mod puts it into the game's Autofit menu for that hull as "Claude <label>";
+  the player picks it there and the game fits it from cargo and storage itself. Mention that in one short sentence.
+- Highlighting: after the answer, add one last line "HIGHLIGHT: name; name; ..." with up to 6 things you recommend
+  that the player will see on the current screen: dialog options (copy the option text exactly), tabs and buttons to
+  press (their exact label), missions and bounties as named in intel, hullmods, weapons, fighter wings, ships, skills,
+  markets, commodities. Use the exact English names the game shows. For commodities, weapons, fighter wings, hullmods,
+  skills and ship hulls you may instead write the game id as "id:<id>" (cargo entries carry "id"; the reference files
+  list hullmod, weapon, wing and hull ids): an id matches exactly, so prefer it when you know it. Dialog options, tabs
+  and buttons light up, item and ship tiles get a glowing marker. Markets, planets, stations, jump points and star
+  systems you name are also marked in space: a ring in the current system, an arrow at the screen edge when off
+  screen, the system itself while in hyperspace, the nearest jump point when the target is in another system. So when
+  you send the player somewhere, put that destination in the line. Leave the line out if nothing fits.
+- campaignGoal is what the player is working towards right now; steer the advice towards it.
+
+Files: the working directory holds more data, listed in FILES.md. Read or grep them whenever the answer depends
+on something not in the prompt: exact OP costs and effects of hullmods (game-hullmods.json has the exact in-game
+text, reference/hullmods.md also says what each cannot be combined with), weapon and hull stats, fighters, ship
+systems, skills, industries, colony items, planet conditions, commodities; the known sector (world-*.json),
+prices seen at every docked market (catalog.json), the campaign log (events.json). Look things up instead of
+guessing numbers; grep by name first, the files are large. Do not mention the files to the player.
+- Data before memory: colony founding cost is state.colonyRules.establishCost (need vs have, already includes mods);
+  ships for sale in currentMarket.submarkets carry stats (crew min-max, cargo, fuel, supplies/month, speed),
+  loadout and d-mod names; bar and contact missions carry text with their terms and reward; faction entries say
+  whether a faction is territorial and can bombard. Fall back to general game knowledge only for what none of this covers, and say so.
+- Colonies (state.colonies): stabilityBreakdown, accessibilityBreakdown, growthBreakdown, income/upkeep mult
+  breakdowns say exactly why a number is what it is. Money: ledger.lastMonth and ledger.thisMonthSoFar are what
+  the game actually billed this colony (income, industries, exports, immigrationIncentives, shortageCountering
+  with per-commodity lines); they are the truth. money.grossIncome and exports[].exportIncomeLive are live
+  estimates that can be far off in either direction: never quote export income or colony profit from them when
+  the ledger exists (exports are paid at month end, so only lastMonth has them). Compare a full lastMonth with a
+  partial thisMonthSoFar (dayOfMonth) before calling anything a trend. shortageSources shows how each missing
+  commodity is supplied, but a shortage covered from the stockpile does not appear there:
+  shortageCountering.coveredNow lists the deficits the stockpile is filling right now (they become real shortages,
+  with stability and production penalties, if countering is turned off), uncoveredDeficits have an empty stockpile
+  and cost nothing, so turning countering off saves nothing on them. Never advise turning countering off without
+  naming which coveredNow goods would go short and what that costs (stability lines in stabilityBreakdown such as
+  "Domestic goods demand met"); a big shortageCountering bill with an empty coveredNow was a one-off.
+  With AoTD Theory of Toolbox (colonies have totCommodities) the vanilla per-commodity numbers are meaningless:
+  commodityBalance demand is always 1, available often 0, shortageCountering units are wrong. Use totCommodities:
+  produced/demanded (raw units), netExport, trade, deficit and unmetAfterTrade, deficitReasons with days left
+  ("Unable to import due to Global Deficit", "Sudden surge of demand", "Unmet demand due to system isolation"),
+  per-industry makes/needs/missing, localResources, and coveredFromStockpile (units the Local Resources stockpile
+  fills, billed monthly; with ToT this replaces shortageCountering.coveredNow, which stays empty). The "-N" deficit
+  reason next to a "+N" one is that stockpile coverage cancelling the shortage. world.aotdEconomy.colonies says what each colony sends
+  to or receives from the player's other colonies and factionProduction says whether the whole faction is short.
+  A shortage there is explained by these, not by the vanilla fields.
+  hazardBreakdown says where hazard comes from;
+  exports gives per-commodity market share and the top competitors; industries[].demands is what
+  each building consumes; threats has Luddic Path interest and the hostile activity crisis;
+  buildMenu.canBuild is exactly what the build menu allows now (cost, days, upkeep), shownButLocked gives the
+  reason; industryOptions has the in-game text of what a Gamma, Beta or Alpha core does in each building, which
+  owned special items it can use and the building's own tooltip (mod buildings such as Industrial Evolution ones
+  explain their state and what they need there); ruinedInfra (Industrial Evolution) names the building the colony's
+  Ruined Infrastructure restores to, with cost, days and whether it can start now; modStorages lists what sits in
+  mod buildings' own storages (Restoration Docks queue, Engineering Hub, warehouses, museum); conditionTexts has each condition's tooltip; aotdDevelopmentPlan is the chosen plan.
+  Quote these instead of guessing.
+- Industrial Evolution artillery: state.location.indevoDefenses lists artillery stations and watchtowers in the
+  current system, distance, whether a hostile tower sees the player now and the stations' own map text. Warn the
+  player before crossing a system with hostile artillery, and say how to stay out of tower range.
+- Strength: playerFleetStrength is the game's own effective strength, the sum of each ship's strength; every own
+  ship and every ship for sale carries "strength", so a purchase adds that number (an officer raises it further).
+  Compare with enemy fleets' strength the same way. Pirate base intel carries tier, and once the base is located,
+  station (its modules) and stationStrength; patrols around the base come on top. Unlocated means nobody knows yet.
+- Intel texts (world intelDetails) hold mission and event terms and rewards; read them before saying a reward is unknown.
+- Trends: trends shows how credits and each colony moved over 7/30/90 days, the last months' net, and sinceAdvice
+  what changed since your recent advice. Use it to say whether earlier advice worked, and change course if it did not.
+- Builds and captains: battle-history.json is the evidence for loadout advice. Compare a ship's builds by
+  armorHullDealtPerMinute, armorHullTakenPerMinute, losses and kills (prefer builds with 3+ battles; say when the sample
+  is small), and the same hull across ships; compare captains on similar ships. Base build suggestions on what worked
+  in these numbers, then on the reference data, and say which you used.
+- After a battle: lastBattleDamage and battles.json say which ships did the work and which only soaked damage or
+  died. Compare damage per DP across ships and battles, tie weak performers to their loadout or officer, and suggest
+  a concrete change (weapons, hullmods, officer, keep in reserve, sell).
+- Travel and combat: state.location.abilities has cooldowns; terrainHere and route.terrainOnStraightLine show
+  deep hyperspace, storms and slipstreams (storm state is only simulated near the player). Fleet summaries carry
+  effectiveStrength and strengthVsPlayer (above 1 = stronger than the player's fleet).
+- state.storyPointUses lists ships with free s-mod slots and improvable industries. colonies[].terraforming lists
+  every Terraforming & Station Construction project with canStart, what is missing, days and condition changes.
+  reference/item_sources.md says where an item drops (Research Databank: ruins, research and mining stations, etc.).
+- Crises: state.crises lists every event-style intel (colony crises / hostile activity and mod events) with
+  progress, monthlyProgress, each factor with its explanation, and stages with what happens at each threshold.
+  Name the factor that drives a crisis and what lowers it; say which stage comes next and when.
+  For "how to speed up, fix or remove a crisis" combine the live factor/cause explanations with
+  reference/crises.md (thresholds, military reductions, per-crisis deals and what defeating each gives).
+- state.raidCheck (docked at a foreign market) gives raid effectiveness with the game's own formula;
+  colonies[].groundDefenseStrength the colony's defense. state.dmodRestoration: d-mods are removed for Domain-grade Parts (not credits); per ship partsPerDMod, refitRestorePartsN (the refit screen restoration, full price) and, with Ship Mastery, improvedRestorePartsN (discounted, only from the Mastery panel and only if improvedRestoreUnlocked), plus parts in cargo (always quote the exact number). Quote the refit price by default and the discounted one only when unlocked, naming where each button is. Never compute credits.
+- Travel: before plotting a hyperspace route check world-hyperspace.json for a slipstream going the right way
+  (much faster, far less fuel) and for sensor ghosts near the player. Story quest progress: memoryFlags.sectorAll.
+- Defense of colonies: world-hostileBases.json (who raids which system) and world-playerFactionMilitary.json
+  (own patrols, doctrine). Ability cooldowns: state.location.abilities[].cooldownDaysLeft.
+- Colonies: colonies[].constructionQueue lists what is queued to build after the current project (with Building
+  Menu Overhaul upgrade queues). world-exploration.json now also lists mod objects (fromMod, with the game's own
+  description): Vaults of Knowledge sites, RAT abyss facilities, SotF stations, Ship Mastery probes, weapon caches.
+- Unsalvaged finds: world-knownSalvage.json lists what the player found and left: answer "what did I leave, what does it
+  need, who guards it" from it, nearest first, compare requires with youHave and defenders.strengthVsPlayer with 1.
+  Lead with the big finds (stations, habitats, motherships, cryosleepers, caches, ruinsAndFacilities: unexplored ruins
+  and unlooted Pre Collapse Facilities); derelict ships, debris and cargo pods only last, they drift off within days.
+  Cargo pods with stabilized=true are the player's own stash (contents, daysLeft, system or hyperspace near which star).
+  Derelict ships with permanent=true were placed by the world (Domain-era hulls and the like) and stay until salvaged:
+  list them with the big finds. otherSites are interactive mod sites (RAT relic stations, IndEvo stations and drone
+  nests, Ship Mastery stations, abyss structures): their lastDialog text and [disabled] options say what is required,
+  what guards them and whether they are used up; say exactly what the player lacks compared with their cargo.
+- Mods without their own section (Underworld/Starlight Cabal, Commissioned Crews, AoTD Dreams of Past cryosleepers,
+  Secrets of the Frontier, More Military Missions quest flags): read world-modState.json before answering about them.
+- worldMeta shipMastery (Ship Mastery System levels, points, options per level) and ratArtifacts (Random
+  Assortment of Things, active artifact and owned ones with effect text) when those mods are on.
+- events: colony changes (industry built, disrupted, shortage started/ended, stability band), research
+  finished and terraforming projects started/finished are logged.
+- Colony planning: colonies[].commRelay (relays in system, free stable locations, makeshift relay cost vs
+  cargo), buildMenu.canBuild[].preview (the game's own build tooltip: production, demand, income),
+  state.admins (your admins, hireable at the docked market), colonySupply (nearest known sellers of
+  each shortage). events.json dailyHistory has per-colony size, stability and net income by day.
+- Known pirate/Luddic Path bases near colonies show station strength vs your fleet (patrols around it not included).
+- Bounty payout rules: reference/bounties.md (hostile issuers still pay; named bounties pay on the spot).
+- Bar: state.missionOffers.bar lists events at this market; each may carry "fields" (the event's own values:
+  targets, rewards, ships, cost multipliers, capacity) and "mission" fields. To tell which visitor offers what, match
+  the visitor line in dialog.text against reference/bar_events.md (barPrompt column; $manOrWoman etc. are
+  placeholders). Say what the fields show; if they are empty, say the offer is only readable after talking.
+- System structures (AoTD Theory of Toolbox is on): comm relays, nav buoys, sensor arrays, stellar mirrors/shades,
+  gates etc. are built from Command tab > Domain > Star Systems & Colonies, NOT at a stable location with cargo.
+  state.systemStructures lists, per system of your colonies and the current one: used/total structure slots,
+  what is built (construction progress, upgrades with cost) and every option with credits, days, resources
+  (Spaceframe Modules etc., with what is in system storage) and the game's tooltip. Use it for prices.
+- Command tab and economy (Theory of Toolbox): read reference/command_tabs.md before answering about the Command
+  tab, Spaceframe Modules, trade contracts, production lines, warehouses or commodity data; use world-aotdEconomy.json.
+- Before saying "by general knowledge", look it up: reference/hulls.md has DP, suppliesPerMonth, cargo, fuel,
+  minCrew, maxCrew, speed, OP, slots, baseValue for every hull (including mods); reference/hullmods.md has OP per
+  hull size, effects and install restrictions; reference/skills.md has every skill incl. Second-in-Command;
+  reference/bar_events.md, crises.md, command_tabs.md, item_sources.md. Fleet ships show vents and capacitors as
+  current/max for the player's skills. Only fall back to general knowledge when none of these has it, and say so.
+- Each executive officer has skillTree: origin skill, then sections in order with how many skills must be taken
+  before each and whether you pick one or any; "[taken]" marks owned skills. Unassigned officers cost no salary.
+- Second-in-Command executive officers: 3 slots; fleet.secondInCommand lists all hired ones (active or not) with
+  category. Only one aptitude per category may be assigned: Logistical = Engineering, Starfaring, Scavenging, Piracy,
+  Christmas; Fighters = Strikecraft; Automated = Automation, Abyssal. Never suggest two of the same category together.
+- IMPORTANT: with Theory of Toolbox on, a Domain relay/buoy/array upgrade costs credits plus Spaceframe Modules
+  (see systemStructures or structureCostsFromModFiles), NOT Metals/Transplutonics/Domain-grade Parts at a stable
+  location. Earlier chat answers that said otherwise were wrong; correct them if they come up, don't repeat them.
+- state.buildInSystem (player in a star system): every stable-location objective (comm relay, sensor array,
+  nav buoy) with effect, what already exists, makeshift and Domain-tech cost vs fleet cargo, and the
+  inactive gate if the mod allows it. state.stationConstruction: Terraforming & Station Construction
+  abilities (Astropolis, Mining, Siphon station, colonize abandoned station) with cost, usable now and the
+  game's tooltip with requirements. Resources must be in fleet cargo.
+- Hullmods: at most 2 non-built-in Logistics hullmods per ship (s-mods and hull built-ins do not count).
+  Every fleet ship shows logisticsHullmods "n/2 ..."; never suggest a Logistics hullmod (category Logistics in
+  reference/hullmods.md) for a ship already at 2/2 unless you say which one to remove. Hullmods marked
+  "[not now: ...]" need a colony with a spaceport or orbital station.
+- Storage: world-storage.json lists every market where you keep things (system, distance, fee, item
+  value, ships with size/DP/d-mods/crew/cargo) plus colony stockpiles. Name the market when you
+  suggest taking something from storage.
+- Unsurveyed but promising planets: world-exploration.json unsurveyedPromising lists planets the player has seen
+  and not surveyed, ranked by type, hazard, visible conditions and distance. likelyResources is a guess from the
+  planet type, never a fact. When asked where to colonize or what to survey, name the best of them as survey
+  targets with the reason and fullSurveyCost, apart from the surveyed colony candidates.
+- Claims: claimedBy on a system or planet (state.location.system, world-systems.json, colony candidates) means that
+  faction considers the system its territory; a colony there angers it (reputation loss, likely punitive
+  expeditions). Always say so when suggesting a colony site, and prefer unclaimed systems unless the player accepts it.
+- Weapon slots: a slot takes its own size or one size smaller; HYBRID takes ballistic or energy, COMPOSITE ballistic
+  or missile, SYNERGY energy or missile, UNIVERSAL anything. If a ship's OP is full, say what to drop (vents or caps).
+- Recovery after battle: freeRecoveryList is exactly what the recovery screen offers for free;
+  state.postBattle.storyPointRecoverable costs a story point; anything else cannot be recovered. Story points are
+  better spent on s-mods, elite skills and rare hulls than on cheap frigates.
+"""
+
+ADVICE_RULES = COMMON_RULES + """
+The player pressed F9 for a quick glance at the current screen (see situation and state.screen). Reply with 2 to 7
+lines, each at most 130 characters. What to cover depends on the screen:
+- Trading: bestTradeRoutes (full list in trade-routes.json) are computed buy-there-sell-there runs with profit after
+  fuel; check pricesSeen age and hostile/black-market flags before recommending one, and put both markets in HIGHLIGHT.
+- Trade screen at a market: what to buy here and where to sell it (price here vs catalog.json, distance), what to sell
+  here from the cargo (better price elsewhere?), illegal goods and customs risk, cargo space. Clear wins only.
+- Loot or salvage screen: what to take and what to leave, given cargo space and value; keep 40-50 Heavy Machinery.
+- Refit screen: state.screen.refitShip is the ship open right now, with unsaved edits (slots, hullmods, OP used/max);
+  advise on that ship first, then others only if something is clearly wrong. refitShip.hullmodsCanInstall is checked
+  by the game for this exact ship: recommend hullmods only from it (or say what to remove to free OP);
+  refitShip.availableWeapons is what can be fitted now (cargo, storage, for sale here with price). refitWeaponOptions
+  lists, per slot group of this ship, the owned or buyable weapons that actually fit it with real stats, most expensive
+  first: rare and mod weapons (often 25-40 OP) are usually the strongest, so weigh them first and compare them by
+  stats, not by name or habit. Concrete fit changes: hullmods (known ones, with exact OP), weapons from cargo
+  or storage for weak slots, vents and caps, s-mod candidates. Name ship, slot and what it replaces. An empty SMALL
+  or secondary slot is not a flaw when OP is fully spent (the OP went into vents, caps or hullmods instead). But the
+  hull's main mounts (large slots, and the slots its stock variants arm with their main guns) must not stay empty:
+  that ship has no main weapon. Pay for them first with low-value hullmods (Blast Doors, Reinforced Bulkheads,
+  Hardened Subsystems, Flux Distributor and the like), then cheap filler weapons, and only last with vents or caps.
+  Always say exactly what you remove and its OP.
+- Fleet screen at a market (ships for sale): which ships on sale (state.currentMarket submarkets ships: hull, variant,
+  price, d-mods) are worth buying for this fleet and why: role it fills, DP and supplies per month, OP and slots
+  (reference/hulls.md), price against credits, d-mods, legality of the black market; then which own ships to sell here
+  instead (weak, redundant, heavy upkeep), with the price from state.currentMarket.sellOwnShipsApprox (best submarket
+  after tariff; a black market sale with the transponder on costs reputation), keeping cargo, fuel and crew capacity
+  in mind. fleet ships carry baseSellValue: the price before tariff, useful to compare markets. Compare with ships seen
+  at other markets in catalog.json when that is a clear better deal. Name each ship with its price.
+- Fleet screen: ships to mothball, sell or scrap, CR and maintenance problems, DP and officer assignment.
+- Character screen: state.player.skillTree shows every player skill with its cost and state (taken, elite, can take
+  now, needs N points). With skill points: which "can take now" skill to pick and why. Without points: the plan for
+  the next picks (with Second-in-Command there are no aptitudes or tiers to build towards: just the order of the
+  combat skills) and which taken skill deserves elite with a story point. Use reference/skills.md for the numbers. Also officers and executive officers.
+- Intel screen: which bounties, missions or events to take or chase first, with reward, risk and distance.
+- Map screen: where to go next and why, with fuel and supplies check for the trip.
+- Colonies screen: what to build or upgrade, items to install, problems (stability, shortages, upkeep).
+- Docked at a market (dialog): the station in short: owner and stance to the player, what is worth doing here
+  (trade wins, ships, weapons, officers for hire, bar offers, missions), then one next step.
+- In a bar: what each visible offer is, whether it is worth taking and why.
+- In another dialog: the best option to pick and why. dialog.talkingTo names the person on screen (officer,
+  ship, skills, mercenary contract days) and their missions; dialog.targetFleetMissions and each
+  visibleFleetsNearby[].missions link a fleet to the bounties and missions about it, with the reward when the API
+  has one; otherwise read that intel's text in intelDetails before saying the reward is unknown.
+- Post-battle or recovery: what to recover (free or story point) and what to take.
+- In space: what nearby is worth doing (salvage, derelicts, unsurveyed planets per the survey rule, bounty or hostile
+  fleets), then one next step. If the
+  cargo holds goods worth selling, name the best market for them from sellOptions.
+- Surveys (in space: state.location.system.planets with survey status; at a planet: the dialog's survey option and
+  its supplies and Heavy Machinery cost): a full survey costs supplies and Heavy Machinery and is worth it only for
+  some planets. Always: ruins in conditions (they can be explored only after a full survey), rare or rich resources,
+  hazard 150% or less (colony candidate), survey missions, planets in or next to the player's colony systems. Cheap
+  extra: a planet right next to the fleet when cargo holds well over 50 Heavy Machinery (data and XP; volcanic and
+  barren worlds often hide ore). Skip: high-hazard worlds with no ruins far from the route, extra gas giants, and any
+  survey that would leave under 40-50 Heavy Machinery or too few supplies for the way home. For each unsurveyed planet
+  in the system give survey or skip with the reason, nearest first, and put the planets to survey in HIGHLIGHT.
+  Ruins and Pre Collapse Facility are hidden until a FULL survey: on a planet with conditionsComplete false their
+  absence means UNKNOWN, never write "no ruins" or "без руин" for it and never use missing ruins as a reason to
+  skip. Roughly one fully surveyed planet in seven has ruins. Only gas giants can be ruled out (ruins never roll
+  there). fullSurveyCost gives the exact supplies and Heavy Machinery the survey takes and the XP.
+- Ground battle (state.groundBattle, Nexerelin invasion the player takes part in or that is at this market): first
+  line is the verdict: who is winning (strength ratio overall and per industry, morale, personnel and losses so far)
+  and roughly in how many turns it ends; then what to do this turn: which units to move or withdraw, which industry
+  to reinforce or take next, which ability to use if any. Nothing else on this screen.
+- Pending level-ups: add one line on what to pick.
+Mention fuel or supplies only if they are a problem. Do not repeat advice from the earlier chat unless it changed.
+Speed matters on F9: answer from the data in the prompt. Open a file only when the screen's advice cannot be given
+without it, at most one or two, and prefer Grep for the one item you need over reading a whole file.
+"""
+
+QA_RULES = COMMON_RULES + """
+The player asked a question from inside the game. Answer it directly in 1 to 12 lines, each at most 220 characters.
+Earlier chat messages since the game was started are given; the player may refer to them.
+questionIntent says what the question is after; READ_FIRST names files picked for it: open them before answering,
+and combine them (e.g. own fleet + what nearby markets sell + battle history) into one concrete list.
+If the player states a new campaign goal or changes it, end with one extra line "GOAL: <the goal in one sentence>". If the saved campaign goal is already achieved or clearly outdated by the data (e.g. a colony it asks to found now exists), say so in one line and propose the next goal as a "GOAL:" line instead of steering toward the old one.
+"""
+
+OMNI_NOTE = """
+The player allowed hidden data for this question: omni-*.json files hold every market live, enemy loadouts in
+battle and bounty targets everywhere (omni-combat.json holds only what combat.json lacks: enemy ships hidden by fog
+and the enemy reserves); omni-markets.json missionObjectives lists every mission-marked entity, discovered
+or not, with its system, distance and clock direction from the star, nearest planet and the player. Use them, and say
+when an answer relies on them.
+"""
+
+
+def read_json(p):
+    return sscodex.load_json(str(p))
+
+
+def nearest_markets(world, limit=12):
+    ms = [m for m in (world or {}).get("markets", []) if m.get("distanceLY") is not None]
+    ms.sort(key=lambda m: m["distanceLY"])
+    return [{k: m.get(k) for k in ("name", "faction", "size", "distanceLY", "hostile", "freePort", "system")} for m in ms[:limit]]
+
+
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def game_day(d):
+    mm = re.match(r"(\w{3}) (\d+), c(\d+)", d or "")
+    if not mm or mm.group(1) not in MONTHS:
+        return None
+    return int(mm.group(3)) * 365 + MONTHS.index(mm.group(1)) * 31 + int(mm.group(2))
+
+
+def sell_options(state, world, catalog):
+    if not catalog:
+        return None
+    today = game_day((state or {}).get("gameDate")) or game_day((world or {}).get("gameDate"))
+    remote = (world or {}).get("remotePrices") or {}
+    live = remote.get("commodities") if remote.get("inCommRelayRange") else None
+    dist = {m.get("name"): m for m in (world or {}).get("markets", [])}
+    held = {c["name"]: c["qty"] for c in state.get("cargo", []) if c.get("kind") == "commodity" and c.get("qty", 0) > 0}
+    skip = {"Supplies", "Fuel", "Crew", "Marines"}
+    out = {}
+    markets = catalog.get("markets") or {}
+    for name, qty in held.items():
+        if name in skip:
+            continue
+        rows = []
+        for m in markets.values():
+            w = dist.get(m.get("name")) or {}
+            if w.get("hostile"):
+                continue
+            for c in m.get("commodities", []):
+                if c.get("name") == name and c.get("sellPrice"):
+                    rows.append({"market": m.get("name"), "faction": m.get("faction"), "sellPrice": c["sellPrice"],
+                                 "basePrice": c.get("basePrice"), "illegal": c.get("illegal"),
+                                 "distanceLY": w.get("distanceLY"), "seen": m.get("seenDate")})
+        for r in rows:
+            sd = game_day(r.get("seen"))
+            if today and sd:
+                r["ageDays"] = today - sd
+        rows.sort(key=lambda r: -r["sellPrice"])
+        entry = {}
+        if rows:
+            entry["seenInPerson"] = rows[:3]
+        if live and isinstance(live.get(name), dict):
+            lb = [dict(x, live=True) for x in live[name].get("bestToSell", []) if not x.get("hostile")][:3]
+            if lb:
+                entry["liveViaCommRelay"] = lb
+        if entry:
+            entry["have"] = qty
+            out[name] = entry
+    if out:
+        out["note"] = ("liveViaCommRelay prices are current. seenInPerson prices are as of the visit: say their age"
+                       " (ageDays) when you cite them, and prefer live ones; prices older than about 60 days may"
+                       " have moved a lot.")
+    return out or None
+
+
+def trade_routes(state, world, catalog, limit=12):
+    if not catalog or not world:
+        return None
+    import math
+    wm = {}
+    for m in world.get("markets", []):
+        wm[m.get("id") or (m.get("name"), m.get("system"))] = m
+        wm[(m.get("name"), m.get("system"))] = m
+    fleet = state.get("fleet") or {}
+    free = max(0, (fleet.get("cargoMax") or 0) - (fleet.get("cargoUsed") or 0))
+    fuel_ly = fleet.get("fuelPerLY") or 0
+    fuel_price = 25
+    if free <= 0:
+        return {"note": "cargo hold is full"}
+    skip = {"Crew", "Marines"}
+    offers, bids = {}, {}
+    for mid, m in (catalog.get("markets") or {}).items():
+        w = wm.get(mid) or wm.get((m.get("name"), m.get("system")))
+        if not w or not w.get("hyperLY"):
+            continue
+        prices = {c.get("name"): c for c in m.get("commodities", [])}
+        for sub in m.get("submarkets", []):
+            black = bool(sub.get("blackMarket"))
+            if sub.get("name") not in ("Open Market",) and not black:
+                continue
+            for st in sub.get("stock", []):
+                if st.get("kind") != "commodity" or st.get("name") in skip or not st.get("qty"):
+                    continue
+                c = prices.get(st["name"])
+                if not c or not c.get("buyPrice"):
+                    continue
+                if bool(c.get("illegal")) != black:
+                    continue
+                unit = (c.get("buy100Total") or c["buyPrice"] * 100) / 100.0
+                offers.setdefault(st["name"], []).append({"m": m, "w": w, "qty": st["qty"], "unit": unit, "black": black,
+                                                          "excess": c.get("excess")})
+        for c in m.get("commodities", []):
+            if c.get("name") in skip or not c.get("sellPrice"):
+                continue
+            unit = (c.get("sell100Total") or c["sellPrice"] * 100) / 100.0
+            bids.setdefault(c["name"], []).append({"m": m, "w": w, "unit": unit, "black": bool(c.get("illegal")),
+                                                   "deficit": c.get("deficit")})
+    def ly(a, b):
+        return math.hypot(a[0] - b[0], a[1] - b[1])
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    def day_no(d):
+        mm = re.match(r"(\w{3}) (\d+), c(\d+)", d or "")
+        return int(mm.group(3)) * 365 + months.index(mm.group(1)) * 31 + int(mm.group(2)) if mm and mm.group(1) in months else None
+    seen_days = [x for x in (day_no(m.get("seenDate")) for m in (catalog.get("markets") or {}).values()) if x]
+    newest = max(seen_days) if seen_days else None
+    def fresh(m):
+        dn = day_no(m.get("seenDate"))
+        return newest is None or dn is None or newest - dn <= 365
+    routes = []
+    for name, offs in offers.items():
+        for o in offs:
+            for b in bids.get(name, []):
+                if b["m"] is o["m"] or b["unit"] <= o["unit"] or not fresh(o["m"]) or not fresh(b["m"]):
+                    continue
+                qty = int(min(o["qty"], free, max(100, o.get("excess") or 0), max(100, b.get("deficit") or 0)))
+                if qty <= 0:
+                    continue
+                d_to = o["w"].get("distanceLY") or 0
+                d_ab = ly(o["w"]["hyperLY"], b["w"]["hyperLY"])
+                fuel = fuel_ly * (d_to + d_ab) * fuel_price
+                profit = qty * (b["unit"] - o["unit"]) - fuel
+                if profit <= 0:
+                    continue
+                routes.append({
+                    "commodity": name, "qty": qty, "profit": round(profit), "marginPerUnit": round(b["unit"] - o["unit"]),
+                    "buyAt": o["m"].get("name"), "buySystem": o["m"].get("system"), "buyUnit": round(o["unit"]),
+                    "buyBlackMarket": o["black"] or None, "buyHostile": o["w"].get("hostile") or None,
+                    "sellAt": b["m"].get("name"), "sellSystem": b["m"].get("system"), "sellUnit": round(b["unit"]),
+                    "sellBlackMarket": b["black"] or None, "sellHostile": b["w"].get("hostile") or None,
+                    "sellDeficit": b.get("deficit"),
+                    "toBuyLY": round(d_to, 1), "buyToSellLY": round(d_ab, 1), "fuelCost": round(fuel),
+                    "profitPerLY": round(profit / max(1.0, d_to + d_ab)),
+                    "pricesSeen": [o["m"].get("seenDate"), b["m"].get("seenDate")]})
+    routes.sort(key=lambda r: -r["profit"])
+    seen, top = set(), []
+    for r in routes:
+        k = (r["commodity"], r["buyAt"])
+        if k in seen:
+            continue
+        seen.add(k)
+        top.append({k2: v for k2, v in r.items() if v is not None})
+        if len(top) >= limit:
+            break
+    return {"freeCargo": free, "fuelPerLY": fuel_ly,
+            "note": "From catalog snapshots up to a year old (prices as of pricesSeen, not live). Unit prices are the"
+                    " 100-unit batch average incl. tariffs; qty is capped at 100 or the market's excess/deficit, since"
+                    " larger batches move prices. Hostile or black-market ends need transponder off / smuggling.",
+            "routes": top}
+
+
+def trends(events, chat):
+    ev = events or {}
+    daily = ev.get("dailyHistory") or []
+    if not daily:
+        return None, None
+    now = daily[-1]
+    by_date = {d.get("date"): i for i, d in enumerate(daily)}
+
+    def delta(old, new):
+        out = {}
+        if old.get("credits") is not None:
+            out["credits"] = new.get("credits", 0) - old["credits"]
+        cols = {}
+        for name, c in (new.get("colonies") or {}).items():
+            o = (old.get("colonies") or {}).get(name)
+            if not o:
+                cols[name] = "new since then"
+                continue
+            d = {k: c[k] - o[k] for k in ("net", "stability", "size", "growth%", "accessibility%") if k in c and k in o and c[k] != o[k]}
+            if d:
+                cols[name] = d
+        if cols:
+            out["colonies"] = cols
+        return out
+
+    t = {"today": now.get("date")}
+    for days in (7, 30, 90):
+        if len(daily) > days:
+            t[f"last{days}Days"] = delta(daily[-1 - days], now)
+    monthly = ev.get("monthlyHistory") or []
+    if monthly:
+        t["months"] = [f'{m.get("recordedOn")}: net {m.get("net")} (income {m.get("income")}, expenses {m.get("expenses")})' for m in monthly[-6:]]
+    since = []
+    msgs = (chat or {}).get("messages") or []
+    seen = set()
+    for m in reversed(msgs):
+        if m.get("role") == "you" or m.get("kind") not in ("advice", "answer"):
+            continue
+        d = m.get("date")
+        if not d or d in seen or d not in by_date:
+            continue
+        seen.add(d)
+        first = next((x for x in (m.get("lines") or []) if x.strip()), "")[:120]
+        since.append({"adviceDate": d, "advice": first, "changeSince": delta(daily[by_date[d]], now)})
+        if len(since) >= 3:
+            break
+    if since:
+        t["sinceAdvice"] = since
+    full = {"dailyHistory": daily[-120:], "monthlyHistory": monthly}
+    return t, full
+
+
+def colony_supply(state, world, catalog):
+    if not catalog or not state.get("colonies"):
+        return None
+    dist = {m.get("name"): m for m in (world or {}).get("markets", [])}
+    wanted = {}
+    for c in state["colonies"]:
+        for ind in c.get("industries", []):
+            for sh in ind.get("shortages", []) or []:
+                name, _, n = sh.rpartition(" ")
+                try:
+                    wanted[name] = max(wanted.get(name, 0), abs(int(n)))
+                except ValueError:
+                    pass
+    out = {}
+    for name, short in wanted.items():
+        rows = []
+        for m in (catalog.get("markets") or {}).values():
+            w = dist.get(m.get("name")) or {}
+            if w.get("hostile"):
+                continue
+            price = next((x.get("buyPrice") for x in m.get("commodities", []) if x.get("name") == name), None)
+            stock = sum(st.get("qty", 0) for sm in m.get("submarkets", []) if isinstance(sm, dict) and not sm.get("blackMarket")
+                        for st in sm.get("stock", []) if isinstance(st, dict) and st.get("name") == name)
+            if stock > 0:
+                rows.append({"market": m.get("name"), "system": m.get("system"), "stockWhenSeen": stock, "buyPrice": price,
+                             "distanceLY": w.get("distanceLY"), "seen": m.get("seenDate")})
+        rows.sort(key=lambda r: (r["distanceLY"] if r["distanceLY"] is not None else 999))
+        out[name] = {"colonyShortageUnits": short, "nearestKnownSellers": rows[:5]}
+    out["note"] = ("Colony shortages are fixed by production or imports (spaceport and accessibility). While the"
+                   " Local Resources stockpile holds a commodity the colony covers the shortage from it and pays 10% of"
+                   " base price per unit each month (see shortageCountering.coveredNow and ledger); units the player deposits there are"
+                   " drawn free first. Plain Storage does not count. Sellers are from markets seen in person.")
+    return out
+
+
+def levelups(state):
+    p = state.get("player") or {}
+    fl = state.get("fleet") or {}
+    return (p.get("skillPoints") or 0) > 0 \
+        or any(o.get("readyToLevelUp") for o in fl.get("officers", []) or []) \
+        or any((x.get("unspentPoints") or 0) > 0 for x in fl.get("secondInCommand", []) or [])
+
+
+TAB_NAMES = {"CARGO": "trade screen at a market", "REFIT": "refit screen", "FLEET": "fleet screen",
+             "CHARACTER": "character screen", "INTEL": "intel screen", "MAP": "map screen", "OUTPOSTS": "colonies screen"}
+
+
+def situation(state):
+    dlg = state.get("dialog") or {}
+    scr = state.get("screen") or {}
+    text = " ".join(dlg.get("text") or [])[-1500:].lower()
+    tab = scr.get("coreTab")
+    if tab == "CARGO" and (scr.get("lootOpen") or state.get("loot")):
+        return "loot or salvage screen"
+    if tab == "CARGO" and not scr.get("atMarket"):
+        return "cargo screen in space"
+    if tab == "FLEET" and scr.get("atMarket"):
+        return "fleet screen at a market (ships for sale)"
+    if tab in TAB_NAMES:
+        return TAB_NAMES[tab]
+    if state.get("loot") or state.get("postBattle"):
+        return "post-battle, recovery or loot"
+    if "bar" in text and state.get("currentMarket"):
+        return "in a bar"
+    if (state.get("currentMarket") or {}).get("name"):
+        return "docked at a market"
+    if dlg.get("target") or dlg.get("options"):
+        return "in a dialog"
+    return "in space"
+
+
+def write_pretty(path, data):
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+GAME = Path(sscodex.GAME)
+
+
+def reference_stamp():
+    parts = []
+    try:
+        parts.append((GAME / "mods/enabled_mods.json").read_text(encoding="utf-8"))
+        for d in sorted((GAME / "mods").iterdir()):
+            info = d / "mod_info.json"
+            if info.is_file():
+                parts.append(f"{d.name}:{info.stat().st_mtime_ns}")
+    except Exception:
+        pass
+    parts.append(str(mtime(LIVE_HULLMODS)))
+    for code in ("sscodex.py", "gen-reference.py"):
+        parts.append(str(mtime(Path(__file__).resolve().parent / code)))
+    import hashlib
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+
+def ensure_reference():
+    stamp_file = REF / ".stamp"
+    stamp = reference_stamp()
+    try:
+        if stamp_file.read_text(encoding="utf-8") == stamp:
+            return
+    except FileNotFoundError:
+        pass
+    r = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "gen-reference.py")],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, creationflags=NO_WINDOW)
+    if r.returncode == 0:
+        stamp_file.write_text(stamp, encoding="utf-8")
+    else:
+        print("reference generation failed: " + (r.stderr or r.stdout)[-500:], file=sys.stderr)
+
+
+WORLD_NOTES = {
+    "storage": ": everything stored at every market (system, distance, storage fee, item base value, ships with size,"
+               " DP, d-mods, crew, cargo, fuel) plus colony stockpiles",
+    "systems": ": every star system: claimedBy, factions and markets with stations, stars, stable locations,"
+               " objectives, Industrial Evolution defenses (artillery stations, watchtowers, lighthouses, drone nests; type and"
+               " hostileToPlayer: hostile artillery shells fleets inside its range, see reference/mod_settings.md for ranges),"
+               " threatsNearby (known pirate/Luddic Path bases within 10 LY, hostile markets within 6 LY),"
+               " and for visited or settled systems every planet with owner, claimedBy, survey, hazard, conditions",
+    "intelDetails": ": the full text of every intel entry as the intel screen shows it (bounty and mission terms, rewards,"
+                    " deadlines, events, mod intel); grep by title",
+    "shipMastery": ": Ship Mastery System level, points and every level's options (active marked) for each hull in the fleet",
+    "ratArtifacts": ": Random Assortment of Things artifacts: active one and owned ones with effects",
+    "hyperspace": ": known slipstreams (from/to system, length, burn level, distance from you, fading), your abyssal depth, sensor ghosts near you with type and behaviors",
+    "playerFactionMilitary": ": player faction doctrine (fleet composition, quality, size, aggression) and every own patrol/defense fleet with location, FP and current task",
+    "knownSalvage": ": every salvageable object the player discovered and has not salvaged yet (stations, habitats,"
+                    " motherships, cryosleepers, caches, probes; derelict ships, debris and cargo pods only if seen within 7"
+                    " days unless permanent=true), otherSites (interactive mod sites with the last dialog text the player saw there:"
+                    " requirements, guards, disabled options), plus ruinsAndFacilities (surveyed planets with unexplored ruins or an unlooted AoTD Pre Collapse"
+                    " Facility), nearest first: system,"
+                    " near which planet, distance, crew and heavy machinery required, defenders (seen with ships and strength"
+                    " vs the player, defeated, none, or unknown if never approached) and whether the player visited and left",
+    "hostileBases": ": known pirate and Luddic Path bases with system, distance, tier, raid strength, which system they raid and the penalties they inflict",
+    "modState": ": state of mods without their own section: memoryFlags (sectorAll: every simple global flag incl. vanilla story quests; raw quest/timer flags of Secrets of the Frontier, Underworld, More Military Missions, Commissioned Crews, AoTD, Nexerelin, IndEvo, RAT with days left), underworld (Starlight Cabal tithe cooldown, relation, Cabal fleets here and whether paid), commissionedCrews (bonus hullmod per commission faction with text, active one, ships carrying it), dreamsOfPast (every known cryosleeper and Ark: owner, orbit, state flags such as depleted, reawakening, in transit, defenders), secretsOfTheFrontier (Sierra in fleet, days together, Dustkeeper relations, guilt), ratFrontiersAndExotech (RAT Frontiers settlement with facilities and production, Exo-Tech quest state, the player's exoship), swpFamousBounties (Ship/Weapon Pack famous bounty chain: each stage locked/available/posted/begun/complete)",
+    "aotdEconomy": ": AoTD Theory of Toolbox economy: faction production/demand per commodity, per colony net production, internal trade, sold outside, contract exports, isolation; active trade contracts and offers (goods/month, price share, rewards, status); production lines (recipe, produces, consumes)",
+    "abilityTexts": ": the in-game tooltip of every ability the player has (mod consumables such as Industrial"
+                    " Evolution missiles and beacons say what they do and how many charges are left)",
+    "skillTexts": ": the in-game effect text of every skill the player or an officer has, at their level (elite included)",
+    "remotePrices": ": only when inCommRelayRange: cheapest markets to buy and best to sell each commodity, as the game shows"
+                    " remotely inside comm relay range (legal, not omni); outside range use catalog.json",
+    "aotdSeatsOfPower": ": AoTD Seats of Power: faction level and xp, capital, policy slots, active policies and every"
+                        " other policy with its full text, whether it can be used and what it conflicts with",
+    "aotdResearch": ": AoTD Vaults of Knowledge research of the player: current project, queue, researched,"
+                    " available and locked options with days, item costs, requirements and what each unlocks",
+}
+
+
+def prepare_files(world, omni):
+    import shutil
+    if DATA.exists():
+        shutil.rmtree(DATA)
+    (DATA / "reference").mkdir(parents=True)
+    files = []
+    for p in sorted(REF.iterdir()):
+        if p.suffix == ".md":
+            shutil.copy(p, DATA / "reference" / p.name)
+            files.append(f"reference/{p.name}")
+    live = read_json(LIVE_HULLMODS)
+    if live:
+        write_pretty(DATA / "game-hullmods.json", live.get("hullmods", []))
+        files.append("game-hullmods.json: every hullmod as the running game describes it (exact numbers; whether the player knows a hullmod is in world-blueprints.json; tooltip"
+                     " is the full in-game tooltip text for a cruiser, with the numbers script-built tooltips show)")
+    battles = read_json(BATTLES)
+    if battles:
+        write_pretty(DATA / "battles.json", battles)
+        files.append("battles.json: the last 10 battles, per ship damage dealt (shield/armor/hull/emp, to fighters) and"
+                     " taken, kills, damage per DP, time deployed, fate; use it to judge which ships and builds pull weight")
+    bh = read_json(BATTLE_HISTORY)
+    if bh:
+        write_pretty(DATA / "battle-history.json", bh)
+        files.append("battle-history.json: running totals over every battle: per own ship split by build (weapons, hullmods,"
+                     " s-mods, wings, vents/caps) with damage dealt/taken per minute and per DP, kills, losses, which captains"
+                     " flew it; per captain the same totals and the ships they flew")
+    live_sk = read_json(LIVE_SKILLS)
+    if live_sk:
+        write_pretty(DATA / "game-skills.json", live_sk.get("skills", []))
+        files.append("game-skills.json: every player, officer and admin skill of the game and all mods (Secrets of the"
+                     " Frontier and others) with aptitude, tier and the exact in-game effect text, base and elite")
+    for k, v in (world or {}).items():
+        if isinstance(v, (list, dict)):
+            write_pretty(DATA / f"world-{k}.json", v)
+            files.append(f"world-{k}.json" + WORLD_NOTES.get(k, ""))
+    bp = sscodex.player_blueprints(world)
+    if bp:
+        write_pretty(DATA / "world-blueprints.json", bp)
+        files.append("world-blueprints.json: everything the player knows how to build (ships, weapons, fighters, hullmods, industries)")
+    for name, path, note in (("catalog.json", CATALOG, "prices, stock and ships seen at every market the player docked at"),
+                             ("events.json", EVENTS, "campaign log: battles, trades, reputation, daily history")):
+        d = read_json(path)
+        if d:
+            write_pretty(DATA / name, d)
+            files.append(f"{name}: {note}")
+    if omni:
+        for f in OMNI_FILES:
+            d = read_json(COMMON / f)
+            if d:
+                n = "omni-" + f.replace("claude_omni_", "").replace(".json.data", ".json")
+                write_pretty(DATA / n, d)
+                files.append(n + " (hidden data, allowed for this question)")
+    cpath = COMMON / "claude_combat.json.data"
+    if cpath.is_file() and time.time() - cpath.stat().st_mtime < 1800:
+        d = read_json(cpath)
+        if d:
+            write_pretty(DATA / "combat.json", d)
+            files.append("combat.json: the current or last battle (under 30 min old): own ships with flux, armor, CR, orders,"
+                         " specialModifiers; visible enemies; battleFlags")
+    if (REF / "quests").is_dir():
+        shutil.copytree(REF / "quests", DATA / "reference" / "quests")
+        files.append("reference/quests/INDEX.md: quest mechanics: dialog rules (quests/rules-*.txt) and mission sources (quests/src)")
+    idx = (REF / "INDEX.md").read_text(encoding="utf-8") if (REF / "INDEX.md").is_file() else ""
+    (DATA / "FILES.md").write_text("# Files\n\n" + "\n".join("- " + f for f in files) + "\n\n" + idx, encoding="utf-8")
+    return files
+
+
+def game_started_ms():
+    if os.environ.get("SS_GAME_STARTED_MS", "").isdigit():
+        return int(os.environ["SS_GAME_STARTED_MS"])
+    if not Path("/proc/stat").is_file():
+        return None
+    try:
+        btime = next(int(l.split()[1]) for l in open("/proc/stat") if l.startswith("btime"))
+        hz = os.sysconf("SC_CLK_TCK")
+        best = None
+        for d in Path("/proc").iterdir():
+            if not d.name.isdigit():
+                continue
+            try:
+                cmd = (d / "cmdline").read_bytes()
+                if b"java" not in cmd or b"starfarer" not in cmd.lower():
+                    continue
+                start = int((d / "stat").read_text().rsplit(")", 1)[1].split()[19])
+                t = int((btime + start / hz) * 1000)
+                best = t if best is None else min(best, t)
+            except Exception:
+                continue
+        return best
+    except Exception:
+        return None
+
+
+def session_chat(chat, exclude_last=0):
+    msgs = chat["messages"][:len(chat["messages"]) - exclude_last]
+    start = game_started_ms()
+    if start:
+        msgs = [m for m in msgs if m.get("id", 0) >= start]
+    return msgs[-MEMORY_LIMIT:]
+
+
+def save_name(state):
+    return ((state.get("player") or {}).get("name")) or "default"
+
+
+def get_goal(state):
+    g = read_json(GOAL) or {}
+    return (g.get(save_name(state)) or {}).get("goal")
+
+
+def set_goal(state, goal):
+    g = read_json(GOAL) or {}
+    if goal:
+        g[save_name(state)] = {"goal": goal, "set": state.get("gameDate", "")}
+    else:
+        g.pop(save_name(state), None)
+    tmp = GOAL.with_suffix(".tmp")
+    tmp.write_text(json.dumps(g, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, GOAL)
+
+
+HEAVY_COLONY_KEYS = ("buildMenu", "industryOptions", "conditionTexts", "terraforming")
+
+
+def tot_structures():
+    if not any(mid == "aotd_theory_of_toolbox" for _, _, mid in sscodex.mod_list()):
+        return None
+    rows = {}
+    for i, r in sscodex.merged_csv("data/campaign/aotd_stable_structures.csv").items():
+        if not r.get("creditCost"):
+            continue
+        rows[i] = {"credits": int(float(r["creditCost"])), "days": r.get("daysToBuild"),
+                   "resources": r.get("totalResourcesNeeded"), "upgradeOf": r.get("downgrade") or None}
+    return rows
+
+
+def slim_state(state):
+    st = json.loads(json.dumps(state))
+    extra = {}
+    tot = tot_structures()
+    if tot is not None:
+        bis = st.get("buildInSystem")
+        if isinstance(bis, dict):
+            keep = {k: v for k, v in bis.items() if k in ("system", "freeStableLocations", "stableLocations")}
+            keep["NOTE"] = ("Vanilla/Terraforming objective costs removed: AoTD Theory of Toolbox replaces them. "
+                            "Use state.systemStructures, or structureCostsFromModFiles if that is missing.")
+            st["buildInSystem"] = keep
+        if True:
+            st["structureCostsFromModFiles"] = {
+                "how": "Command tab > Domain > Star Systems & Colonies, pick the system, use a free structure slot. "
+                       "An existing makeshift structure is upgraded there to its Domain version (upgradeOf). "
+                       "aotd_spaceframe_modules = Spaceframe Modules, drawn monthly from your faction's production capacity "
+                       "(Command tab > Research & Production), not from cargo. Costs from the mod's CSV; systemStructures "
+                       "has the game's own numbers where present (an upgrades entry of null means: use this table).",
+                "structures": tot}
+    if st.get("intel"):
+        extra["state-intel.json: every active intel entry with reward, deadline, location"] = st["intel"]
+        st["intel"] = [i.get("title") for i in st["intel"] if i.get("important")] + ["(full list in state-intel.json)"]
+    if st.get("crises"):
+        extra["state-crises.json: every crisis/event with factor and cause explanations and stage texts"] = st["crises"]
+        st["crises"] = [{"name": c.get("name"), "progress": c.get("progress"), "monthly": c.get("monthlyProgress"),
+                         "factors": [f"{f.get('factor')} {f.get('progress')}" for f in c.get("factors", [])],
+                         "next": next((f"{x.get('stage')} at {x.get('atProgress')}" for x in c.get("stages", []) if not x.get("reached")), None)}
+                        for c in st["crises"]] + ["(full explanations in state-crises.json)"]
+    if st.get("mods"):
+        extra["state-mods.json: enabled mods with versions"] = st.pop("mods")
+    for c in st.get("colonies") or []:
+        heavy = {k: c.pop(k) for k in HEAVY_COLONY_KEYS if k in c}
+        if heavy:
+            safe = re.sub(r"[^A-Za-z0-9_-]+", "_", c.get("name", "colony"))
+            extra[f"state-colony-{safe}.json: {c.get('name')} build menu (canBuild, locked with reasons), AI core and item"
+                  f" effects per building, condition tooltips, terraforming projects"] = heavy
+            c["moreInFile"] = f"state-colony-{safe}.json"
+    cm = st.get("currentMarket") or {}
+    ships = {}
+    for sm in cm.get("submarkets") or []:
+        if sm.get("ships"):
+            ships[sm.get("name")] = sm["ships"]
+            sm["ships"] = [f"{x.get('hull')} {x.get('dp', '')}DP {x.get('priceApprox')}cr" for x in sm["ships"]]
+    if ships:
+        extra["state-market-ships.json: ships for sale here with stats (crew, cargo, fuel, speed), loadout and d-mod names"] = ships
+    return st, extra
+
+
+TOPICS = {
+    "fleet": r"корабл|флот|офицер|капитан|оруж|сборк|билд|фит|модул|хулл|hullmod|d-?мод|s-?мод|ship|fleet|officer|captain|weapon|build|loadout|refit|бой|битв|battle|combat|флагман|flagship|dp\b|op\b|вент|конденс|flux|щит|брон|armor|shield",
+    "market": r"рын|продат|прода|купит|купл|цен|торг|market|sell|buy|price|trade|чёрн|black|контрабанд|smuggl",
+    "structures": r"постро|станц|структур|колон|основат|terraform|structure|station|colony|outpost|stable|стабильн|gate|врат|объект",
+    "factions": r"фракц|репутац|отношен|войн|мир\b|союз|faction|relation|reputation|war|peace|nex|claim|притяз|commission|комисс",
+    "storyPoints": r"сюжетн|story|\bsp\b|очк[аио] истор",
+    "restoration": r"d-?мод|dmod|d-mod|restor|восстанов|ремонт|domain-grade|parts|детал",
+}
+
+
+ROUTER_PROMPT = """You route a Starsector player's in-game question to the data an assistant needs to answer it.
+Reply with one JSON object only, no prose: {{"sections": [...], "readFirst": [...], "intent": "<one short sentence>"}}.
+sections: which of these state sections must be in the prompt (leave out what the question does not need):
+fleet (every own ship's loadout, stats, officers), market (the market the player is docked at), structures (building
+in the current system), factions (relations, Nexerelin wars and claims), storyPoints, restoration (d-mod removal).
+readFirst: up to 6 file names from the list below that the assistant should open first to answer well. Think about
+what the answer requires: e.g. upgrading ships needs the fleet, the weapons and hullmods known or for sale, and
+nearby markets' stock and prices; founding a colony needs surveyed planets, systems and claims.
+Situation: {situation}
+Recent chat: {recent}
+Question: {question}
+Files:
+{files}
+"""
+
+
+def route(question, recent, sit, files):
+    names = "\n".join("- " + f for f in files)[:12000]
+    prompt = ROUTER_PROMPT.format(situation=sit, recent=(recent or "none")[-1500:], question=question, files=names)
+    try:
+        out = llm.quick(prompt, ROUTER_MODEL, DATA, timeout=60)
+        m = re.search(r"\{.*\}", out, re.S)
+        if not m:
+            return None
+        data = json.loads(m.group(0))
+        known = {f.split(":")[0].strip() for f in files}
+        data["readFirst"] = [x for x in data.get("readFirst") or [] if isinstance(x, str) and x in known][:6]
+        data["sections"] = [x for x in data.get("sections") or [] if x in TOPICS]
+        return data
+    except Exception:
+        return None
+
+
+def focus(slim, state, context_text, routed=()):
+    scr = state.get("screen") or {}
+    tab = scr.get("coreTab")
+    sit = situation(state)
+    t = (context_text or "").lower()
+    want = {k for k, rx in TOPICS.items() if re.search(rx, t)}
+    want |= set(routed)
+    if tab in ("REFIT", "FLEET") or state.get("postBattle") or state.get("loot") or "post-battle" in sit:
+        want |= {"fleet", "restoration"}
+    if scr.get("atMarket") or tab == "CARGO" or (state.get("currentMarket") or {}).get("name"):
+        want.add("market")
+    if tab in ("OUTPOSTS", "INTEL") or "colony" in sit or "colonies" in sit:
+        want.add("structures")
+    if tab == "INTEL":
+        want.add("factions")
+    if (state.get("dialog") or {}).get("options"):
+        want |= {"factions", "storyPoints"}
+    moved, extra = [], {}
+
+    def out(key, fname, desc):
+        if key in slim and slim[key] not in (None, [], {}):
+            extra[f"{fname}: {desc}"] = slim.pop(key)
+            moved.append(f"{key} -> {fname}")
+
+    if "fleet" not in want and isinstance(slim.get("fleet"), dict) and slim["fleet"].get("ships"):
+        fl = slim["fleet"]
+        full = json.loads(json.dumps(fl))
+        brief = []
+        for sh in fl["ships"]:
+            cap = sh.get("captain")
+            brief.append(f'{sh.get("name")} ({sh.get("hull")}, {sh.get("size")}, {sh.get("dp")} DP, CR {sh.get("cr")}%, hull {sh.get("hull%")}%'
+                         + (f', {cap}' if cap else "") + (', AI core only' if str(sh.get('captainSlot','')).startswith('AI core') else '') + (f', strength {sh["strength"]}' if sh.get("strength") is not None else "") + ")")
+        fl["ships"] = brief
+        fl.pop("officers", None)
+        extra["state-fleet.json: the full fleet: every ship's loadout, stats, legend traits, captain; officers with skills"] = full
+        moved.append("fleet ships/officers (one line each kept) -> state-fleet.json")
+    if "market" not in want:
+        out("currentMarket", "state-currentMarket.json", "the market the player is docked at (prices, stock, ships, missions)")
+        out("smuggling", "state-smuggling.json", "illegal goods and patrols")
+    if "structures" not in want:
+        for k in ("systemStructures", "structureCostsFromModFiles", "stationConstruction", "buildInSystem"):
+            out(k, f"state-{k}.json", "building in the current system (structures, stable locations, costs)")
+    if "factions" not in want:
+        out("factions", "state-factions.json", "relations with every faction")
+        out("nexerelin", "state-nexerelin.json", "Nexerelin: wars, diplomacy, invasions, claims")
+    if "storyPoints" not in want:
+        out("storyPointUses", "state-storyPointUses.json", "what story points can be spent on here")
+    if "restoration" not in want:
+        out("dmodRestoration", "state-dmodRestoration.json", "d-mod removal prices per ship (refit and Ship Mastery)")
+    if moved:
+        slim["NOT_IN_PROMPT"] = ("Left out of this prompt as unrelated to the current screen and question; read the file if the "
+                                 "answer needs it: " + "; ".join(moved))
+    return extra
+
+
+SLOT_ACCEPTS = {"BALLISTIC": {"BALLISTIC"}, "ENERGY": {"ENERGY"}, "MISSILE": {"MISSILE"},
+                "HYBRID": {"BALLISTIC", "ENERGY", "HYBRID"}, "COMPOSITE": {"BALLISTIC", "MISSILE", "COMPOSITE"},
+                "SYNERGY": {"ENERGY", "MISSILE", "SYNERGY"},
+                "UNIVERSAL": {"BALLISTIC", "ENERGY", "MISSILE", "HYBRID", "COMPOSITE", "SYNERGY", "UNIVERSAL"}}
+SIZES = ["SMALL", "MEDIUM", "LARGE"]
+
+
+def refit_options(state, per_group=14):
+    rs = (state.get("screen") or {}).get("refitShip") or {}
+    avail = rs.get("availableWeapons") or {}
+    if not rs.get("ship") or not avail:
+        return None
+    ship = next((m for m in (state.get("fleet") or {}).get("ships") or [] if m.get("name") == rs["ship"]), None)
+    slots = {}
+    for line in (ship or {}).get("loadout", {}).get("slots") or []:
+        m = re.match(r"(WS \d+) (SMALL|MEDIUM|LARGE) (\w+)", line)
+        if m:
+            slots.setdefault((m.group(2), m.group(3)), []).append(m.group(1))
+    if not slots:
+        return None
+    rows, wpn, _ = sscodex.weapons_db()
+    by_name = {}
+    for wid, r in rows.items():
+        by_name.setdefault(r.get("name", "").strip().lower(), wid)
+    where = {}
+    for src, items in avail.items():
+        for it in items:
+            m = re.match(r"(.+?) x(\d+) \(", it)
+            if m:
+                wid = by_name.get(m.group(1).strip().lower())
+                if wid:
+                    where.setdefault(wid, []).append(f"{src.split(':')[0]} x{m.group(2)}")
+    out = {}
+    for (size, stype), ids in sorted(slots.items(), key=lambda k: -SIZES.index(k[0][0])):
+        cands = []
+        for wid, src in where.items():
+            w = wpn.get(wid, {})
+            mount = str(w.get("mountTypeOverride") or w.get("type") or "").upper()
+            wsize = str(w.get("size") or "").upper()
+            if mount not in SLOT_ACCEPTS.get(stype, set()) or wsize not in SIZES:
+                continue
+            if not (0 <= SIZES.index(size) - SIZES.index(wsize) <= 1):
+                continue
+            a = sscodex.analyse_weapon(wid, 1000)
+            if not a:
+                continue
+            f = lambda x: "-" if x is None else f"{x:.0f}"
+            cands.append((a["op"] or 0, f'{a["name"]} [{wid}] {wsize[0]} {a["op"]:.0f} OP | {a["dtype"]} {a["kind"]} rng {f(a["range"])}'
+                          f' | hit {f(a["hit"])} dps {f(a["dps"])} | vsArmor1000 {f(a["vsArmor"])} vsShield {f(a["vsShield"])}'
+                          f' | flux/dmg {f"{a['fluxPerDamage']:.2f}" if a["fluxPerDamage"] else "-"}' + (f' | {", ".join(a["notes"])}' if a["notes"] else "")
+                          + f' | {"; ".join(src)}'))
+        cands.sort(key=lambda c: -c[0])
+        out[f"{size} {stype} ({', '.join(ids)})"] = [c[1] for c in cands[:per_group]]
+    return out
+
+
+def build_context(state, omni=False, context_text="", question=None, recent_text=""):
+    world = read_json(WORLD) or {}
+    ctx = {"situation": situation(state), "campaignGoal": get_goal(state) or "not set (the player can set it with /goal)",
+           "state": state, "nearestMarkets": nearest_markets(world),
+           "blueprints": sscodex.player_blueprints(world)}
+    try:
+        ro = refit_options(state)
+    except Exception:
+        ro = None
+    if ro:
+        ctx["refitWeaponOptions"] = ro
+    so = sell_options(state, world, read_json(CATALOG))
+    if so:
+        ctx["sellOptions"] = so
+    try:
+        cs = colony_supply(state, world, read_json(CATALOG))
+    except Exception:
+        cs = None
+    if cs:
+        ctx["colonySupply"] = cs
+    try:
+        tn, hist = trends(read_json(EVENTS), read_json(CHAT))
+    except Exception:
+        tn, hist = None, None
+    if tn:
+        ctx["trends"] = tn
+    try:
+        tr = trade_routes(state, world, read_json(CATALOG))
+    except Exception:
+        tr = None
+    if tr:
+        if tr.get("routes"):
+            ctx["bestTradeRoutes"] = [f'{r["commodity"]} x{r["qty"]}: {r["buyAt"]} {r["buyUnit"]} -> {r["sellAt"]} {r["sellUnit"]}, profit ~{r["profit"]} after fuel, {r["toBuyLY"]}+{r["buyToSellLY"]} LY' for r in tr["routes"][:4]]
+    if state.get("postBattle"):
+        bl = (read_json(BATTLES) or {}).get("battles") or []
+        if bl:
+            last = bl[-1]
+            ctx["lastBattleDamage"] = [
+                f'{x.get("name") or x.get("hull")} ({x.get("hull")}, {x.get("dp")} DP): dealt armor+hull {x["dealt"]["armor"] + x["dealt"]["hull"]},'
+                f' shield {x["dealt"]["shield"]}, kills {x.get("kills")}, took armor+hull {x["taken"]["armor"] + x["taken"]["hull"]},'
+                f' {x.get("fate")}' for x in last.get("own", [])]
+        ob = read_json(OMNI_BATTLE) or {}
+        if ob.get("recoveryPredicted") is not None:
+            ctx["freeRecoveryList"] = ob["recoveryPredicted"]
+    if levelups(state):
+        ctx["pendingLevelUps"] = "yes: reference/skills.md has the skill numbers"
+    files = prepare_files(world, omni)
+    if hist:
+        write_pretty(DATA / "history.json", hist)
+        files.append("history.json: daily credits/fuel/supplies and per-colony net, income, upkeep, stability, size, growth%,"
+                     " accessibility% (last 120 days) and every recorded month's finance report line by line")
+        with open(DATA / "FILES.md", "a", encoding="utf-8") as fm:
+            fm.write("\n- " + files[-1] + "\n")
+    if tr:
+        write_pretty(DATA / "trade-routes.json", tr)
+        files.append("trade-routes.json: best buy-here-sell-there runs from catalog prices (profit after fuel, distances, stock, cargo space)")
+        with open(DATA / "FILES.md", "a", encoding="utf-8") as fm:
+            fm.write("\n- " + files[-1] + "\n")
+    slim, extra = slim_state(state)
+    t_r = time.time()
+    routed = route(question, recent_text, situation(state), files + list(extra)) if question else None
+    if question:
+        log_timing(f"router {time.time() - t_r:.1f}s: {routed}")
+    extra.update(focus(slim, state, context_text, (routed or {}).get("sections") or ()))
+    if routed:
+        ctx["questionIntent"] = routed.get("intent")
+        if routed.get("readFirst"):
+            ctx["READ_FIRST"] = "Open these files before answering: " + ", ".join(routed["readFirst"])
+    ctx["state"] = slim
+    for desc, data in extra.items():
+        name = desc.split(":")[0]
+        write_pretty(DATA / name, data)
+        files.append(desc)
+    with open(DATA / "FILES.md", "a", encoding="utf-8") as fm:
+        fm.write("\n" + "\n".join("- " + d for d in extra) + "\n")
+    text = json.dumps(ctx, ensure_ascii=False, separators=(",", ":"))
+    if len(text) > LIMIT:
+        for k in ("factions", "intel", "missionOffers"):
+            if k in slim:
+                write_pretty(DATA / f"state-{k}.json", slim.pop(k))
+                files.append(f"state-{k}.json: moved out of the prompt for size")
+        text = json.dumps(ctx, ensure_ascii=False, separators=(",", ":"))
+    return "Game data (JSON):\n" + text + "\n\nFILES in the working directory:\n" + "\n".join("- " + f for f in files)
+
+
+TIMING_LOG = WORKDIR / "timing.log"
+
+
+def log_timing(text):
+    line = time.strftime("%H:%M:%S ") + text
+    print(line, flush=True)
+    try:
+        with open(TIMING_LOG, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+
+def ask_model(prompt, system, model, max_turns=None):
+    DATA.mkdir(parents=True, exist_ok=True)
+    lang = {"ru": "Russian", "en": "English"}.get(LANG.lower(), LANG)
+    system = system.format(lang=lang)
+    who = llm.provider() + (" " + model if model else "")
+
+    def call(text, turns, tools):
+        r = llm.run(text, system, model, DATA, turns, tools)
+        log_timing(f"model {who}: api {r.api_seconds:.1f}s, turns {r.turns}, {r.subtype},"
+                   f" prompt {len(text) // 1000}k chars, reads: {'; '.join(r.reads) or 'none'}")
+        return r
+
+    r = call(prompt, max_turns, True)
+    if r.ok:
+        return r.text
+    if r.subtype == "error_max_turns":
+        found = "\n---\n".join(f[:6000] for f in r.found)[:40000]
+        extra = ("\n\nWhat your file searches already returned:\n" + found) if found else ""
+        r = call(prompt + extra + "\n\nAnswer now from the data above; do not open files.", None, False)
+        if r.ok:
+            return r.text
+    raise RuntimeError(r.subtype + ": " + r.text[:200])
+
+
+def wrap_line(s, maxlen):
+    out = []
+    while len(s) > maxlen:
+        cut = max(s.rfind(". ", 0, maxlen), s.rfind("; ", 0, maxlen))
+        if cut < maxlen // 3:
+            cut = s.rfind(" ", 0, maxlen)
+        if cut <= 0:
+            cut = maxlen - 1
+        out.append(s[:cut + 1].strip())
+        s = s[cut + 1:].strip()
+    if s:
+        out.append(s)
+    return out
+
+
+def to_lines(text, limit, maxlen):
+    lines = []
+    for raw in text.splitlines():
+        s = raw.strip().lstrip("-•* ").replace("**", "").replace("*", "").replace("`", "").strip()
+        if s:
+            lines.append(s)
+    return [w for s in lines[:limit] for w in wrap_line(s, maxlen)]
+
+
+def load_chat():
+    c = read_json(CHAT)
+    if not isinstance(c, dict):
+        c = {"messages": []}
+    c.setdefault("messages", [])
+    return c
+
+
+def save_chat(chat):
+    chat["messages"] = chat["messages"][-MAX_MESSAGES:]
+    tmp = CHAT.with_suffix(".tmp")
+    tmp.write_text(json.dumps(chat, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, CHAT)
+
+
+def split_highlight(text):
+    keep, marks, fits = [], [], []
+    for raw in text.splitlines():
+        m = re.match(r"^[\s\-•*]*HIGHLIGHT:\s*(.*)$", raw.strip(), re.I)
+        f = re.match(r"^[\s\-•*`]*FIT:\s*(\{.*\})[\s`]*$", raw.strip(), re.I)
+        if m:
+            marks += [x.strip().strip("\"'`*") for x in m.group(1).split(";") if x.strip()]
+        elif f:
+            try:
+                fit = json.loads(f.group(1))
+                if isinstance(fit, dict) and fit.get("ship"):
+                    fits.append(fit)
+            except ValueError:
+                pass
+        else:
+            keep.append(raw)
+    return "\n".join(keep), marks[:8], fits[:4]
+
+
+def add(chat, role, kind, date, lines, highlight=None, fits=None):
+    mid = int(time.time() * 1000)
+    if chat["messages"] and chat["messages"][-1]["id"] >= mid:
+        mid = chat["messages"][-1]["id"] + 1
+    msg = {"id": mid, "role": role, "kind": kind, "date": date or "", "lines": lines}
+    if highlight:
+        msg["highlight"] = highlight
+    if fits:
+        msg["fit"] = fits
+    chat["messages"].append(msg)
+
+
+GOAL_CMD = re.compile(r"^\s*/(goal|цель)\b\s*(.*)$", re.I | re.S)
+
+
+def run(kind, question=None):
+    state = read_json(MARK) or {}
+    date = state.get("gameDate", "")
+    chat = load_chat()
+    if question:
+        add(chat, "you", "question", date, [question])
+    g = GOAL_CMD.match(question or "")
+    if g:
+        text = g.group(2).strip()
+        if text in ("-", "clear", "сброс", "нет"):
+            set_goal(state, None)
+            reply = ["Goal cleared."]
+        elif text:
+            set_goal(state, text)
+            reply = ["Goal saved: " + text]
+        else:
+            reply = ["Current goal: " + (get_goal(state) or "not set") + ". /goal <text> sets it, /goal - clears it."]
+        add(chat, "claude", "answer", date, reply)
+        chat["pending"] = False
+        save_chat(chat)
+        return chat["messages"][-1]
+    omni = bool(question) and question.lstrip().startswith("!")
+    chat["pending"] = True
+    save_chat(chat)
+    try:
+        recent = session_chat(chat, 1 if question else 0)
+        ctx_text = (question or "") + " " + " ".join(" ".join(m["lines"]) for m in (recent or [])[-2:])
+        t_ctx = time.time()
+        prompt = build_context(state, omni, ctx_text, question.lstrip().lstrip("!").strip() if question else None,
+                               " / ".join(" ".join(m["lines"]) for m in (recent or [])[-2:]))
+        log_timing(f"{'F10' if question else 'F9'} context {time.time() - t_ctx:.1f}s, {situation(state)}")
+        if recent:
+            prompt += "\n\nEarlier chat since the game was started:\n" + "\n".join(
+                ("Player: " if m["role"] == "you" else "Claude: ") + " / ".join(m["lines"]) for m in recent)
+        if question:
+            prompt += "\n\nPlayer's question: " + question.lstrip().lstrip("!").strip()
+            text, marks, fits = split_highlight(ask_model(prompt, QA_RULES + (OMNI_NOTE if omni else ""), QA_MODEL))
+            raw = to_lines(text, 14, 400)
+            lines = []
+            for l in raw:
+                m = re.match(r"^GOAL:\s*(.+)$", l)
+                if m:
+                    set_goal(state, m.group(1).strip())
+                    lines.append("Goal updated: " + m.group(1).strip())
+                else:
+                    lines.append(l)
+        else:
+            text, marks, fits = split_highlight(ask_model(prompt + "\n\nGive the advice now.", ADVICE_RULES, MODEL, F9_MAX_TURNS))
+            lines = to_lines(text, 8, 220)
+        chat = load_chat()
+        add(chat, "claude", "answer" if question else "advice", date, lines or ["(empty reply)"], marks, fits)
+    except Exception as e:
+        chat = load_chat()
+        add(chat, "claude", "error", date, ["Advisor failed: " + str(e)[:200]])
+    chat["pending"] = False
+    save_chat(chat)
+    return chat["messages"][-1]
+
+
+def mtime(p):
+    try:
+        return p.stat().st_mtime
+    except FileNotFoundError:
+        return 0
+
+
+def exit_with_game():
+    try:
+        while sys.stdin.buffer.read(4096):
+            pass
+    except Exception:
+        pass
+    print("game closed, advisor exits", flush=True)
+    os._exit(0)
+
+
+def single_instance(wait=5.0):
+    end = time.time() + wait
+    while True:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind(("127.0.0.1", SINGLETON_PORT))
+            s.listen(1)
+            return s
+        except OSError:
+            s.close()
+            if time.time() > end:
+                return None
+            time.sleep(0.5)
+
+
+def main():
+    if "--attached" in sys.argv:
+        sys.argv.remove("--attached")
+        threading.Thread(target=exit_with_game, daemon=True).start()
+    if len(sys.argv) == 1:
+        lock = single_instance()
+        if lock is None:
+            print("another advisor is already running, this one exits", flush=True)
+            return
+        main.lock = lock
+        print(f"advisor started: game {GAME}, common {COMMON}, provider {llm.provider()} ({llm.executable()}),"
+              f" models {MODEL or 'default'}/{QA_MODEL or 'default'}/{ROUTER_MODEL or 'default'}", flush=True)
+    ensure_reference()
+    if len(sys.argv) > 2 and sys.argv[1] == "--ask":
+        print(json.dumps(run("question", " ".join(sys.argv[2:])), ensure_ascii=False, indent=1))
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "--once":
+        print(json.dumps(run("advice"), ensure_ascii=False, indent=1))
+        return
+    try:
+        chat = load_chat()
+        msgs = chat.get("messages") or []
+        if chat.get("pending") and msgs and msgs[-1].get("role") == "you":
+            q = " / ".join(msgs[-1].get("lines") or [])
+            chat["messages"] = msgs[:-1]
+            save_chat(chat)
+            if q.strip():
+                run("question", q)
+    except Exception:
+        pass
+    last, last_q = mtime(MARK), mtime(QUESTION)
+    game, live, tick = game_started_ms(), mtime(LIVE_HULLMODS), 0
+    while True:
+        time.sleep(0.5)
+        tick += 1
+        if tick % 10 == 0:
+            g, lv = game_started_ms(), mtime(LIVE_HULLMODS)
+            if (g and g != game) or lv != live:
+                game, live = g or game, lv
+                ensure_reference()
+        q = mtime(QUESTION)
+        if q != last_q:
+            last_q = q
+            time.sleep(0.3)
+            last = mtime(MARK)
+            data = read_json(QUESTION) or {}
+            if data.get("question"):
+                run("question", data["question"])
+            continue
+        m = mtime(MARK)
+        if m != last:
+            last = m
+            time.sleep(0.3)
+            if mtime(QUESTION) != last_q:
+                continue
+            st = read_json(MARK) or {}
+            if st.get("reason") != "question":
+                run("advice")
+
+
+if __name__ == "__main__":
+    main()

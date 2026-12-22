@@ -1,0 +1,11 @@
+build/
+__pycache__/
+reference/.stamp
+reference/quests/
+mod/jars/*.jar
+mod/graphics/fonts/
+reference/*
+!reference/bounties.md
+!reference/crises.md
+!reference/command_tabs.md
+dist/

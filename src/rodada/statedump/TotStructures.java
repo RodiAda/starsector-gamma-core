@@ -74,6 +74,7 @@ final class TotStructures {
             if (op != null) opts.put(op);
         }
         o.put("canBuildOrShown", opts);
+        o.put("spaceframeModules", spaceframeSource());
         o.put("howTo", "Command tab > Domain > Star Systems & Colonies: pick the system, choose a free structure slot or an existing structure to upgrade. Construction materials (Spaceframe Modules) are drawn each month from your faction's production capacity through trade contracts, not from fleet cargo. A second relay/buoy/array of the same kind in one system does not add its effect again.");
         return o;
     }
@@ -126,5 +127,23 @@ final class TotStructures {
         });
         if (t != null) o.put("tooltip", t);
         return o;
+    }
+
+    static String spaceframeSource() {
+        int foundries = 0;
+        for (com.fs.starfarer.api.campaign.econ.MarketAPI m : com.fs.starfarer.api.util.Misc.getPlayerMarkets(true)) {
+            com.fs.starfarer.api.campaign.econ.Industry ind = m.getIndustry("aotd_spaceframe_foundry");
+            if (ind != null && ind.isFunctional()) foundries++;
+        }
+        String unlock = null;
+        if (ModSections.enabled("aotd_vok")) {
+            try {
+                unlock = AotdSection.missingResearch("aotd_spaceframe_foundry", null);
+            } catch (Throwable ignored) { Diag.swallow(ignored);
+            }
+        }
+        if (foundries > 0) return "made by your " + foundries + " Spaceframe Foundry; construction proceeds while their output covers the monthly installments";
+        return "your faction makes none: they come only from a Spaceframe Foundry (an industry" + (unlock != null ? ", unlocked by AoTD research " + unlock : "")
+                + "). Until one runs, every structure contract stalls at 0% and is cancelled after its allowed missed months. Fleet cargo is not used";
     }
 }

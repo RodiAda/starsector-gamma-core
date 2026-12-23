@@ -34,6 +34,13 @@ final class ColonyPlanner {
         o.put("relaysInSystem", existing);
         int stable = sys.getEntitiesWithTag(Tags.STABLE_LOCATION).size();
         o.put("freeStableLocations", stable);
+        if (ModSections.enabled("aotd_theory_of_toolbox")) {
+            o.put("builtVia", "AoTD Theory of Toolbox: the vanilla 'Construct a makeshift comm relay' option at a stable location is replaced. "
+                    + "Build it as a system structure (state.systemStructures for this system: price, progress, what is already ordered). "
+                    + "A makeshift relay costs credits plus 80 Spaceframe Modules over 2 months, a Domain-era one 900. Makeshift +1 stability, Domain-era +2, and the -1 'no active comm relay' goes away");
+            o.put("spaceframeModules", TotStructures.spaceframeSource());
+            return o;
+        }
         CargoAPI c = Global.getSector().getPlayerFleet().getCargo();
         JSONObject cost = new JSONObject();
         cost.put("Heavy Machinery", need(c, Commodities.HEAVY_MACHINERY, 15));

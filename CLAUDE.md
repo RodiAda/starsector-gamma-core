@@ -41,7 +41,7 @@ File names keep the `claude_` prefix for compatibility; what the player sees is 
 ### What is written and by whom
 | File | Who | What |
 |---|---|---|
-| `claude_state` | `StateDumper` + sections | screen, player, fleet, cargo, current market, dialog, colonies, crises, intel, factions (relations, wars), Nexerelin… Root keys are in `StateDumper.build`. The heavy colony fields (buildMenu, industryOptions, terraforming, commRelay, modStorages, ruinedInfra, conditionTexts — 90 % of the size) live in the root key `colonyPlans` {colony name: fields}: rebuilt when industries, size or conditions change or every 3 min, and the loader merges it back into `colonies[]`. The Boggled logger is lowered to WARN meanwhile — otherwise it writes ~100 lines per rebuild and rotates the game log |
+| `claude_state` | `StateDumper` + sections | screen, player, fleet, cargo, current market, dialog, colonies, crises, intel, factions (relations, wars), Nexerelin… Root keys are in `StateDumper.build`. The heavy colony fields (buildMenu, industryOptions, terraforming, commRelay, modStorages, ruinedInfra, itemFit, conditionTexts — 90 % of the size) live in the root key `colonyPlans` {colony name: fields}: rebuilt when industries, size or conditions change or every 3 min, and the loader merges it back into `colonies[]`. The Boggled logger is lowered to WARN meanwhile — otherwise it writes ~100 lines per rebuild and rotates the game log |
 | `claude_mark` | `StateDumper` | a copy of state on F9 (the moment the question is about) |
 | `claude_world` | `WorldDumper` + sections | the slow part: systems, planets, storages (`storage` is the **only** source of the player's storages), markets, remote prices, AoTD research, Ship Mastery, `factionKnowledge` (the **only** source of blueprints, by id) … |
 | `claude_catalog` (+`_partN`) | `MarketCatalog` | market snapshots taken while docked, kept between sessions. All markets are in `_part1.._partN`; a market's shard is fixed by the hash of its id, so docking rewrites one shard and the root stays small. Written on undock and on save. The player's storage and colony stockpiles are **not** in a snapshot: they are in `world.storage` |
@@ -53,6 +53,17 @@ File names keep the `claude_` prefix for compatibility; what the player sees is 
 | `claude_question` / `claude_chat` / `claude_advice` / `claude_goal` | `ChatWindow`, `ChatLog` ↔ `ss-advisor` | the question from the game, the conversation, the answer, the campaign goal |
 | `claude_loaded_mods` | `Advisor` | mod id → folder of every enabled mod, so the tools pick the folder the game really loaded |
 | `claude_diag` | `Diag` | where the mod lost data this session; `topWriters` — which files used the write budget (written even without errors once 20 %+ of the budget is used) |
+
+### Colony items
+`ItemFit` is the **only** place that says whether an owned colony item (special items in fleet cargo and storages) can be used:
+`colonies[].itemFit` per colony — every industry the item installs in, whether it is built, the item's requirements from the
+game's own `InstallableItemEffect` (`getRequirements`/`getUnmetRequirements`, e.g. Synchrotron Core: no atmosphere), and the
+AoTD research that unlocks an unbuilt industry. `world.colonyItems` holds each item's effect text from its in-game tooltip.
+Never judge an item by its name or by the industry list alone.
+
+With AoTD Theory of Toolbox, relays, buoys and arrays are system structures paid in Spaceframe Modules from faction
+production (`state.systemStructures`, `spaceframeModules` says where they come from); `commRelay` follows that and gives no
+vanilla cargo cost.
 
 ### In-game interface
 `ChatWindow`/`ChatHostDialog`/`Panel` — the chat window. `Toast` — the answer popup.

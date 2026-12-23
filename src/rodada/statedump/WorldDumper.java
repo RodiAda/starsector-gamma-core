@@ -28,6 +28,7 @@ final class WorldDumper {
         Json.put(root, "systems", new Json.Section() { public Object get() throws Exception { return SystemsSection.systems(sector); } });
         if (ModSections.enabled("shipmasterysystem")) Json.put(root, "shipMastery", new Json.Section() { public Object get() throws Exception { return ModExtras.shipMastery(); } });
         if (ModSections.enabled("assortment_of_things")) Json.put(root, "ratArtifacts", new Json.Section() { public Object get() throws Exception { return RatSection.artifacts(); } });
+        Json.put(root, "colonyItems", new Json.Section() { public Object get() throws Exception { return ItemFit.catalog(); } });
         if (ModSections.enabled("aotd_theory_of_toolbox")) Json.put(root, "aotdEconomy", new Json.Section() { public Object get() throws Exception { return TotEconomy.dump(); } });
         Json.put(root, "hyperspace", new Json.Section() { public Object get() throws Exception { return HyperSection.hyperspace(sector); } });
         Json.put(root, "playerFactionMilitary", new Json.Section() { public Object get() throws Exception { return HyperSection.doctrine(sector); } });

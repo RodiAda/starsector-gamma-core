@@ -112,6 +112,7 @@ final class ColonyDetail {
             Json.put(h, "commRelay", new Json.Section() { public Object get() throws Exception { return ColonyPlanner.relay(m); } });
             Json.put(h, "modStorages", new Json.Section() { public Object get() throws Exception { return modStorages(m); } });
             if (ModSections.enabled("IndEvo")) Json.put(h, "ruinedInfra", new Json.Section() { public Object get() throws Exception { return IndEvoSection.ruinedInfra(m); } });
+            Json.put(h, "itemFit", new Json.Section() { public Object get() throws Exception { return ItemFit.forMarket(m); } });
             Json.put(h, "conditionTexts", new Json.Section() { public Object get() throws Exception { return conditionTexts(m); } });
             c = new Object[]{now, h, sig};
             heavy.put(m.getId(), c);
@@ -274,7 +275,6 @@ final class ColonyDetail {
     }
 
     private static JSONArray industryOptions(final MarketAPI m) throws Exception {
-        java.util.List<SpecialItemData> owned = ownedItems(m);
         JSONArray a = new JSONArray();
         for (final Industry ind : m.getIndustries()) {
             if (ind.isHidden()) continue;
@@ -292,14 +292,6 @@ final class ColonyDetail {
                 }
                 o.put("aiCoreEffects", cores);
             }
-            JSONArray items = new JSONArray();
-            for (SpecialItemData d : owned) {
-                try {
-                    if (ind.wantsToUseSpecialItem(d)) items.put(Global.getSettings().getSpecialItemSpec(d.getId()).getName());
-                } catch (Throwable ignored) { Diag.swallow(ignored);
-                }
-            }
-            if (items.length() > 0) o.put("ownedItemsItCanUse", items);
             if (ind.canImprove() && !ind.isImproved()) o.put("canImproveWithStoryPoint", true);
             String tip = industryTooltip(ind);
             if (tip != null) o.put("tooltip", tip);
@@ -356,22 +348,6 @@ final class ColonyDetail {
         if (tooltipCache.size() > 200) tooltipCache.clear();
         tooltipCache.put(ind, new Object[]{now, t});
         return t;
-    }
-
-    private static java.util.List<SpecialItemData> ownedItems(MarketAPI m) {
-        java.util.List<SpecialItemData> out = new java.util.ArrayList<SpecialItemData>();
-        java.util.List<CargoAPI> cargos = new java.util.ArrayList<CargoAPI>();
-        cargos.add(Global.getSector().getPlayerFleet().getCargo());
-        for (MarketAPI pm : Misc.getPlayerMarkets(true)) {
-            SubmarketAPI st = pm.getSubmarket("storage");
-            if (st != null && st.getCargoNullOk() != null) cargos.add(st.getCargo());
-        }
-        for (CargoAPI cargo : cargos) {
-            for (CargoStackAPI s : cargo.getStacksCopy()) {
-                if (s.isSpecialStack() && s.getSpecialDataIfSpecial() != null) out.add(s.getSpecialDataIfSpecial());
-            }
-        }
-        return out;
     }
 
     private static JSONArray conditionTexts(MarketAPI m) throws Exception {

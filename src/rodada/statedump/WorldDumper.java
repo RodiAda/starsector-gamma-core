@@ -39,9 +39,11 @@ final class WorldDumper {
         Json.put(root, "remotePrices", new Json.Section() { public Object get() throws Exception { return PlayerExtras.remotePrices(sector); } });
         Json.put(root, "intelDetails", new Json.Section() { public Object get() throws Exception { return IntelSection.details(sector); } });
         if (ModSections.enabled("aotd_sop")) Json.put(root, "aotdSeatsOfPower", new Json.Section() { public Object get() throws Exception { return SopSection.seatsOfPower(); } });
+        if (ModSections.enabled("aotd_vok")) Json.put(root, "aotdDevelopmentPlans", new Json.Section() { public Object get() throws Exception { return AotdSection.developmentPlans(); } });
         if (ModSections.enabled("aotd_vok")) Json.put(root, "aotdResearch", new Json.Section() { public Object get() throws Exception { return AotdSection.research(); } });
         Json.put(root, "factionKnowledge", new Json.Section() { public Object get() throws Exception { return FactionKnowledge.dump(sector); } });
         Json.put(root, "markets", new Json.Section() { public Object get() throws Exception { return markets(sector); } });
+        Json.put(root, "convoys", new Json.Section() { public Object get() throws Exception { return Convoys.own(); } });
         Json.put(root, "finances", new Json.Section() { public Object get() throws Exception { return ExtraSections.finances(sector); } });
         Json.put(root, "contacts", new Json.Section() { public Object get() throws Exception { return ExtraSections.contacts(sector); } });
         Json.put(root, "knownSalvage", new Json.Section() { public Object get() throws Exception { return SalvageSection.salvage(sector); } });

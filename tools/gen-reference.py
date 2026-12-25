@@ -436,9 +436,9 @@ def mod_id(d):
 
 COVERED = {
     "nexerelin": "state.nexerelin, state.groundBattle, intel (alliances, agents, invasions, commission)",
-    "aotd_vok": "world.aotdResearch, colonies[].aotdDevelopmentPlan, build menus know the research",
-    "aotd_sop": "world.aotdSeatsOfPower (policies)",
-    "aotd_theory_of_toolbox": "colonies[].totCommodities, world.aotdEconomy, state.systemStructures",
+    "aotd_vok": "world.aotdResearch, colonies[].aotdDevelopmentPlan, world.aotdDevelopmentPlans, colonies[].synergies, build menus know the research",
+    "aotd_sop": "world.aotdSeatsOfPower (policies, monopolies, goals)",
+    "aotd_theory_of_toolbox": "colonies[].totCommodities, world.aotdEconomy (commodities, productionLines, contracts), state.systemStructures",
     "IndEvo": "colonies[].ruinedInfra, location.indevoDefenses, exploration objects",
     "Terraforming & Station Construction": "colonies[].terraforming, state.buildInSystem, state.stationConstruction",
     "second_in_command": "player skill tree and executive officers",

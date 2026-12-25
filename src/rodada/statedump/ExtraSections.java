@@ -155,6 +155,7 @@ final class ExtraSections {
         if (sd == null) return null;
         if (sd.getCurrentReport() != null) o.put("thisMonthSoFar", report(sd.getCurrentReport()));
         if (sd.getPreviousReport() != null) o.put("lastMonth", report(sd.getPreviousReport()));
+        Json.put(o, "monthForecast", new Json.Section() { public Object get() throws Exception { return MonthForecast.total(); } });
         return o;
     }
 

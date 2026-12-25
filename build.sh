@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 G="${SS_GAME:-$HOME/Games/starsector}"
 D="$G/mods/Gamma Core"
 M="$G/mods"
-MODS="nexerelin sun_starship_legends second_in_command lw_lazylib aotd_vok aotd_sop shipmasterysystem assortment_of_things aotd_theory_of_toolbox IndEvo lunalib"
+MODS="nexerelin sun_starship_legends second_in_command lw_lazylib aotd_vok aotd_sop shipmasterysystem assortment_of_things aotd_theory_of_toolbox IndEvo lunalib ashlib"
 MODCP=$(python3 - "$MODS" <<'PY'
 import os, sys
 sys.path.insert(0, "tools")

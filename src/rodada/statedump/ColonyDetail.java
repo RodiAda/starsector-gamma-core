@@ -61,6 +61,8 @@ final class ColonyDetail {
             }
             return q;
         } });
+        Json.put(o, "cancelRefunds", new Json.Section() { public Object get() throws Exception { JSONArray r = BuildForecast.cancelRefunds(m); return r.length() == 0 ? null : r; } });
+        Json.put(o, "monthForecast", new Json.Section() { public Object get() throws Exception { return MonthForecast.forMarket(m); } });
         Json.put(o, "ledger", new Json.Section() { public Object get() throws Exception { return EconExtras.ledger(m); } });
         Json.put(o, "exports", new Json.Section() { public Object get() throws Exception { return EconExtras.exports(m); } });
         try {
@@ -113,6 +115,7 @@ final class ColonyDetail {
             Json.put(h, "modStorages", new Json.Section() { public Object get() throws Exception { return modStorages(m); } });
             if (ModSections.enabled("IndEvo")) Json.put(h, "ruinedInfra", new Json.Section() { public Object get() throws Exception { return IndEvoSection.ruinedInfra(m); } });
             Json.put(h, "itemFit", new Json.Section() { public Object get() throws Exception { return ItemFit.forMarket(m); } });
+            if (ModSections.enabled("aotd_vok")) Json.put(h, "synergies", new Json.Section() { public Object get() throws Exception { return SynergySection.forMarket(m); } });
             Json.put(h, "conditionTexts", new Json.Section() { public Object get() throws Exception { return conditionTexts(m); } });
             c = new Object[]{now, h, sig};
             heavy.put(m.getId(), c);
@@ -241,7 +244,15 @@ final class ColonyDetail {
                 o.put("upkeepApprox", Math.round(spec.getUpkeep() * m.getUpkeepMult().getModifiedValue()));
             } catch (Throwable ignored) { Diag.swallow(ignored);
             }
+            try {
+                BuildForecast.addMenuPlace(m, spec, o);
+            } catch (Throwable ignored) { Diag.swallow(ignored);
+            }
             if (ok) {
+                try {
+                    BuildForecast.addOutput(m, spec.getId(), o);
+                } catch (Throwable ignored) { Diag.swallow(ignored);
+                }
                 try {
                     JSONArray pv = ColonyPlanner.preview(ind);
                     if (pv.length() > 0) {
@@ -269,6 +280,7 @@ final class ColonyDetail {
             }
         }
         JSONObject o = new JSONObject();
+        o.put("note", "wouldProduce/wouldConsume: output with all inputs supplied at the current size (perMonth = real units with Theory of Toolbox); menuPath: where the build menu hides it, expand the row menuRow; upgradeOf: takes that building's slot instead of a new one");
         o.put("canBuild", can);
         o.put("shownButLocked", cannot);
         return o;

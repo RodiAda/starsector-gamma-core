@@ -146,6 +146,12 @@ guessing numbers; grep by name first, the files are large. Do not mention the fi
   explain their state and what they need there); ruinedInfra (Industrial Evolution) names the building the colony's
   Ruined Infrastructure restores to, with cost, days and whether it can start now; modStorages lists what sits in
   mod buildings' own storages (Restoration Docks queue, Engineering Hub, warehouses, museum); conditionTexts has each condition's tooltip; aotdDevelopmentPlan is the chosen plan.
+  buildMenu entries carry wouldProduce/wouldConsume/wouldEarnFlat (compare options by these), upgradeOf (reuses that
+  building's slot) and menuPath: tell the player which row to expand. cancelRefunds: money lost by cancelling a
+  construction; name it before advising to cancel. monthForecast (colony and world.finances) is the expected month
+  result: use it, not thisMonthSoFar. world.aotdDevelopmentPlans: plans are chosen only when a colony is founded.
+  synergies (AoTD) has the planet's synergy efficiency with its sources, active and inactive synergies with their
+  requirements and effect, and the same effects with a Maglev Central Hub: weigh its upkeep against that difference.
   Quote these instead of guessing.
 - Industrial Evolution artillery: state.location.indevoDefenses lists artillery stations and watchtowers in the
   current system, distance, whether a hostile tower sees the player now and the stations' own map text. Warn the
@@ -688,14 +694,18 @@ WORLD_NOTES = {
                     " vs the player, defeated, none, or unknown if never approached) and whether the player visited and left",
     "hostileBases": ": known pirate and Luddic Path bases with system, distance, tier, raid strength, which system they raid and the penalties they inflict",
     "modState": ": state of mods without their own section: memoryFlags (sectorAll: every simple global flag incl. vanilla story quests; raw quest/timer flags of Secrets of the Frontier, Underworld, More Military Missions, Commissioned Crews, AoTD, Nexerelin, IndEvo, RAT with days left), underworld (Starlight Cabal tithe cooldown, relation, Cabal fleets here and whether paid), commissionedCrews (bonus hullmod per commission faction with text, active one, ships carrying it), dreamsOfPast (every known cryosleeper and Ark: owner, orbit, state flags such as depleted, reawakening, in transit, defenders), secretsOfTheFrontier (Sierra in fleet, days together, Dustkeeper relations, guilt), ratFrontiersAndExotech (RAT Frontiers settlement with facilities and production, Exo-Tech quest state, the player's exoship), swpFamousBounties (Ship/Weapon Pack famous bounty chain: each stage locked/available/posted/begun/complete)",
-    "aotdEconomy": ": AoTD Theory of Toolbox economy: faction production/demand per commodity, per colony net production, internal trade, sold outside, contract exports, isolation; active trade contracts and offers (goods/month, price share, rewards, status); production lines (recipe, produces, consumes)",
+    "convoys": ": legal trade fleets that start or end at the player's colonies: route, faction, cargo both ways,"
+               " stage and days left",
+    "aotdEconomy": ": AoTD Theory of Toolbox economy: commodities (sector and own production and demand, own production share, top producers, own unmet demand and stock, demand events), productionLines (recipes each colony building can use, with output and why one is unavailable), faction production/demand per commodity, per colony net production, internal trade, sold outside, contract exports, isolation; active trade contracts and offers (goods/month, price share, rewards, status); production lines (recipe, produces, consumes)",
     "abilityTexts": ": the in-game tooltip of every ability the player has (mod consumables such as Industrial"
                     " Evolution missiles and beacons say what they do and how many charges are left)",
     "skillTexts": ": the in-game effect text of every skill the player or an officer has, at their level (elite included)",
     "remotePrices": ": only when inCommRelayRange: cheapest markets to buy and best to sell each commodity, as the game shows"
                     " remotely inside comm relay range (legal, not omni); outside range use catalog.json",
     "aotdSeatsOfPower": ": AoTD Seats of Power: faction level and xp, capital, policy slots, active policies and every"
-                        " other policy with its full text, whether it can be used and what it conflicts with",
+                        " other policy with its full text, whether it can be used, if it is permanent and what it conflicts with;"
+                        " lockedPolicies, monopolies (production shares against the 30% needed) and goals with their"
+                        " points, thresholds and rewards",
     "aotdResearch": ": AoTD Vaults of Knowledge research of the player: current project, queue, researched,"
                     " available and locked options with days, item costs, requirements and what each unlocks",
 }

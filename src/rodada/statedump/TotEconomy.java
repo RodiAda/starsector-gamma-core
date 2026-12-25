@@ -9,11 +9,11 @@ import com.fs.starfarer.api.campaign.econ.CommodityOnMarketAPI;
 import com.fs.starfarer.api.campaign.econ.Industry;
 import com.fs.starfarer.api.combat.MutableStat;
 import com.fs.starfarer.api.combat.MutableStatWithTempMods;
+import data.kaysaar.aotd.tot.misc.AoTDToolboxMisc;
 import data.kaysaar.aotd.tot.scripts.commoditydata.AoTDCommodityOnMarket;
 import data.kaysaar.aotd.tot.scripts.commoditydata.AoTDExcDefData;
+import data.kaysaar.aotd.tot.scripts.commoditydata.AoTDIndustryAmounts;
 import data.kaysaar.aotd.tot.scripts.commoditydata.AoTDSupplyDemandData;
-import data.kaysaar.aotd.tot.recipes.AoTDProductionLine;
-import data.kaysaar.aotd.tot.recipes.AoTDProductionLineManager;
 import data.kaysaar.aotd.tot.scripts.trade.AoTDIsolationUtils;
 import data.kaysaar.aotd.tot.scripts.trade.contracts.AoTDTradeContract;
 import data.kaysaar.aotd.tot.scripts.trade.contracts.AoTDTradeContractManager;
@@ -79,26 +79,18 @@ final class TotEconomy {
             for (AoTDTradeContract c : cm.getCurrentlyGeneratedInBrowser().values()) off.put(contract(c));
             o.put("contractOffers", off);
         }
-        JSONArray lines = new JSONArray();
         try {
-            for (AoTDProductionLine l : AoTDProductionLineManager.getLines()) {
-                JSONObject lo = new JSONObject();
-                lo.put("industry", l.getIndustryName());
-                lo.put("recipe", l.getRecipeName());
-                if (l.industry != null && l.industry.getMarket() != null) lo.put("market", l.industry.getMarket().getName());
-                JSONObject p = new JSONObject();
-                for (Map.Entry<String, Integer> q : l.production.entrySet()) p.put(name(q.getKey()), q.getValue());
-                lo.put("produces", p);
-                JSONObject d = new JSONObject();
-                for (Map.Entry<String, Integer> q : l.demand.entrySet()) d.put(name(q.getKey()), q.getValue());
-                lo.put("consumes", d);
-                if (l.error != null) lo.put("error", l.error);
-                if (l.pending) lo.put("pending", true);
-                lines.put(lo);
-            }
+            o.put("productionLines", TotMarket.productionLines());
         } catch (Throwable ignored) { Diag.swallow(ignored);
         }
-        o.put("productionLines", lines);
+        try {
+            o.put("commodities", TotMarket.commodities());
+        } catch (Throwable ignored) { Diag.swallow(ignored);
+        }
+        o.put("note", "commodities: units per month for the whole sector and for the player, with production shares"
+                + " (not export shares); productionLines: buildings of the player's colonies that have more than one"
+                + " recipe, with what each recipe would make and use there at full supply; goodsValuePerMonth is"
+                + " output minus input at base prices, not income");
         return o;
     }
 
@@ -152,6 +144,24 @@ final class TotEconomy {
             a.put(o);
         }
         return a;
+    }
+
+    static int rawAmount(Industry ind, String commodity, boolean supply) {
+        return supply ? AoTDIndustryAmounts.getProduction(ind, commodity) : AoTDIndustryAmounts.getDemand(ind, commodity);
+    }
+
+    static float expectedNet(MarketAPI m) {
+        return AoTDToolboxMisc.getExpectedMonthlyNetIncomeFromMarket(m);
+    }
+
+    static JSONObject expectedExports(MarketAPI m) throws Exception {
+        JSONObject o = new JSONObject();
+        for (CommodityOnMarketAPI c : m.getAllCommodities()) {
+            if (!(c instanceof AoTDCommodityOnMarket) || c.getCommodity().isMeta()) continue;
+            int v = AoTDToolboxMisc.getExpectedMonthlyIncomeFromCommodity((AoTDCommodityOnMarket) c);
+            if (v != 0) o.put(c.getCommodity().getName(), v);
+        }
+        return o;
     }
 
     private static JSONArray reasons(MutableStatWithTempMods st) throws Exception {

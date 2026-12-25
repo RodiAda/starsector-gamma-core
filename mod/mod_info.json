@@ -2,7 +2,7 @@
 	"id": "rodada_statedump",
 	"name": "Gamma Core",
 	"author": "rodada",
-	"version": "2.2.0",
+	"version": "2.3.0",
 	"dependencies": [
 		{
 			"id": "lw_lazylib",

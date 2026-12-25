@@ -1,6 +1,8 @@
 package rodada.statedump;
 
 import com.fs.starfarer.api.Global;
+import data.kaysaar.aotd.vok.campaign.econ.colonydevelopment.models.BaseColonyDevelopment;
+import data.kaysaar.aotd.vok.campaign.econ.colonydevelopment.models.ColonyDevelopmentManager;
 import data.kaysaar.aotd.vok.scripts.research.AoTDFactionResearchManager;
 import data.kaysaar.aotd.vok.scripts.research.AoTDMainResearchManager;
 import data.kaysaar.aotd.vok.scripts.research.models.ResearchOption;
@@ -196,5 +198,56 @@ final class AotdSection {
         } catch (Throwable ignored) { Diag.swallow(ignored);
         }
         return String.valueOf(t).toLowerCase() + " " + id;
+    }
+
+    private static final java.util.Map<String, String> planTexts = new java.util.HashMap<String, String>();
+
+    static JSONObject developmentPlans() throws Exception {
+        java.util.List<com.fs.starfarer.api.campaign.econ.MarketAPI> own = com.fs.starfarer.api.util.Misc.getPlayerMarkets(true);
+        if (own.isEmpty()) return null;
+        final com.fs.starfarer.api.campaign.econ.MarketAPI sample = own.get(0);
+        java.util.List<com.fs.starfarer.api.campaign.PlanetAPI> free = new java.util.ArrayList<com.fs.starfarer.api.campaign.PlanetAPI>();
+        com.fs.starfarer.api.campaign.LocationAPI here = Global.getSector().getPlayerFleet().getContainingLocation();
+        if (here != null && !here.isHyperspace()) {
+            for (com.fs.starfarer.api.campaign.PlanetAPI p : here.getPlanets()) {
+                if (!p.isStar() && p.getMarket() != null && p.getMarket().isPlanetConditionMarketOnly()
+                        && p.getMarket().getSurveyLevel() == com.fs.starfarer.api.campaign.econ.MarketAPI.SurveyLevel.FULL) free.add(p);
+            }
+        }
+        JSONArray plans = new JSONArray();
+        for (java.util.Map.Entry<String, BaseColonyDevelopment> e : ColonyDevelopmentManager.getInstance().getDevelopmentScripts().entrySet()) {
+            final BaseColonyDevelopment d = e.getValue();
+            JSONObject o = new JSONObject();
+            o.put("id", e.getKey());
+            o.put("name", d.getName());
+            JSONArray used = new JSONArray();
+            for (com.fs.starfarer.api.campaign.econ.MarketAPI m : own) {
+                if (e.getKey().equals(ColonyDevelopmentManager.getColonyDevPlanIfPresent(m))) used.put(m.getName());
+            }
+            if (used.length() > 0) o.put("usedBy", used);
+            JSONArray fits = new JSONArray();
+            for (com.fs.starfarer.api.campaign.PlanetAPI p : free) {
+                try {
+                    if (d.canShowOnMarket(p.getMarket()) && d.canBeAppliedOnMarket(p.getMarket())) fits.put(p.getName());
+                } catch (Throwable ignored) { Diag.swallow(ignored);
+                }
+            }
+            if (fits.length() > 0) o.put("availableForPlanetsHere", fits);
+            String text = planTexts.get(e.getKey());
+            if (text == null) {
+                text = UiText.render(new UiText.Painter() {
+                    public void paint(com.fs.starfarer.api.ui.TooltipMakerAPI t) {
+                        d.generateDetailingTooltip(sample, t);
+                    }
+                });
+                if (text != null) planTexts.put(e.getKey(), text);
+            }
+            if (text != null) o.put("text", text);
+            plans.put(o);
+        }
+        JSONObject o = new JSONObject();
+        o.put("note", "the plan is chosen once, in the dialog shown when a colony is established; the mod has no way to change it on an existing colony, so weigh it before colonizing");
+        o.put("plans", plans);
+        return o;
     }
 }

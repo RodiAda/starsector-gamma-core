@@ -126,7 +126,7 @@ final class EconExtras {
         }
         JSONObject prev = marketLedger(sd.getPreviousReport(), m);
         if (prev != null) o.put("lastMonth", prev);
-        o.put("note", "real amounts billed in the game's monthly report for this colony: trust these over grossIncome, exports[].exportIncome and estimates. Exports are paid at month end, so thisMonthSoFar has none yet. Shortage countering is billed only while a deficit exists, so a large thisMonthSoFar value can be a one-off (e.g. demand jumped when the colony grew) - compare with lastMonth and shortageCountering.coveredNow");
+        o.put("note", "real amounts billed in the game's monthly report for this colony: trust these over grossIncome, exports[].exportIncome and estimates. Most food and organics exports are paid at month end, so thisMonthSoFar understates them; monthForecast has the expected result. Shortage countering is billed only while a deficit exists, so a large thisMonthSoFar value can be a one-off (e.g. demand jumped when the colony grew) - compare with lastMonth and shortageCountering.coveredNow");
         return o;
     }
 

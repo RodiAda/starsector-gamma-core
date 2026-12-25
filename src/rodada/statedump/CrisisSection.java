@@ -33,14 +33,9 @@ final class CrisisSection {
                         String ps = f.getProgressStr(e);
                         fo.put("progress", ps == null || ps.isEmpty() ? String.valueOf(f.getProgress(e)) : ps);
                         if (f.isOneTime()) fo.put("oneTime", true);
-                        final EventFactor ff = f;
                         final TooltipMakerAPI.TooltipCreator tc = f.getMainRowTooltip(e);
                         if (tc != null) {
-                            String t = UiText.render(new UiText.Painter() {
-                                public void paint(TooltipMakerAPI tt) {
-                                    tc.createTooltip(tt, false, null);
-                                }
-                            });
+                            String t = tooltip(tc);
                             if (t != null) fo.put("explanation", t);
                         }
                         if (f instanceof com.fs.starfarer.api.impl.campaign.intel.events.BaseHostileActivityFactor) {
@@ -53,11 +48,7 @@ final class CrisisSection {
                                     co.put("progress", c.getProgressStr());
                                     final TooltipMakerAPI.TooltipCreator ct = c.getTooltip();
                                     if (ct != null) {
-                                        String t = UiText.render(new UiText.Painter() {
-                                            public void paint(TooltipMakerAPI tt) {
-                                                ct.createTooltip(tt, false, null);
-                                            }
-                                        });
+                                        String t = tooltip(ct);
                                         if (t != null) co.put("explanation", t);
                                     }
                                     causes.put(co);
@@ -88,11 +79,7 @@ final class CrisisSection {
                     try {
                         final TooltipMakerAPI.TooltipCreator st = e.getStageTooltipImpl(id);
                         if (st != null) {
-                            String tt2 = UiText.render(new UiText.Painter() {
-                                public void paint(TooltipMakerAPI tt) {
-                                    st.createTooltip(tt, false, null);
-                                }
-                            });
+                            String tt2 = tooltip(st);
                             if (tt2 != null) so.put("tooltip", tt2);
                         }
                     } catch (Throwable ignored) { Diag.swallow(ignored);
@@ -107,5 +94,13 @@ final class CrisisSection {
             }
         }
         return a;
+    }
+
+    private static String tooltip(final TooltipMakerAPI.TooltipCreator c) {
+        return UiText.render(new UiText.Painter() {
+            public void paint(TooltipMakerAPI tt) {
+                c.createTooltip(tt, false, "");
+            }
+        });
     }
 }

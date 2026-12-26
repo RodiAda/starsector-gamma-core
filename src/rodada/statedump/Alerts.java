@@ -27,6 +27,7 @@ final class Alerts {
     private static final long CHECK_MS = 1000;
     private static final String[] WATCHERS = {"IndEvo_Watchtower", "IndEvo_Lighthouse", "IndEvo_Searchlight"};
     private static long lastCheck;
+    private static final Set<String> firedOnce = new HashSet<String>();
     private static final Map<String, Float> lastFired = new HashMap<String, Float>();
     private static final List<Banner> banners = new ArrayList<Banner>();
     private static LazyFont font;
@@ -35,11 +36,13 @@ final class Alerts {
     private static final class Banner {
         final String text;
         final long until;
+        final boolean urgent;
         LazyFont.DrawableString d;
 
-        Banner(String text, long until) {
+        Banner(String text, long until, boolean urgent) {
             this.text = text;
             this.until = until;
+            this.urgent = urgent;
         }
     }
 
@@ -66,7 +69,7 @@ final class Alerts {
         Float last = lastFired.get(key);
         if (last != null && day - last < Cfg.i("sd_al_cooldownDays", 3)) return;
         lastFired.put(key, day);
-        banners.add(new Banner(text, System.currentTimeMillis() + Cfg.i("sd_al_seconds", 12) * 1000L));
+        banners.add(new Banner(text, System.currentTimeMillis() + Cfg.i("sd_al_seconds", 12) * 1000L, false));
         while (banners.size() > 3) banners.remove(0);
         if (Cfg.b("sd_al_sound", true)) {
             try {
@@ -76,9 +79,27 @@ final class Alerts {
         }
     }
 
+    static void emergency(SectorAPI sector, String key, String text) {
+        if (!firedOnce.add(key)) return;
+        banners.add(new Banner(text, System.currentTimeMillis() + Cfg.i("sd_al_seconds", 12) * 2500L, true));
+        while (banners.size() > 3) banners.remove(0);
+        try {
+            sector.getCampaignUI().addMessage(text, Misc.getNegativeHighlightColor());
+            if (Cfg.b("sd_al_sound", true)) Global.getSoundPlayer().playUISound("cr_allied_critical", 1f, 1f);
+            if (Cfg.b("sd_al_emergencyPause", true) && sector.getCampaignUI().getCurrentInteractionDialog() == null) sector.setPaused(true);
+        } catch (Throwable ignored) { Diag.swallow(ignored);
+        }
+    }
+
     private static void checkAll(SectorAPI sector, Set<String> active) {
         CampaignFleetAPI pf = sector.getPlayerFleet();
         boolean docked = sector.getCampaignUI().getCurrentInteractionDialog() != null;
+        if (Cfg.b("sd_al_raid", true) || Cfg.b("sd_al_crisis", true)) {
+            try {
+                ColonyThreats.check(sector);
+            } catch (Throwable ignored) { Diag.swallow(ignored);
+            }
+        }
         if (Cfg.b("sd_al_supplies", true)) {
             float perDay = pf.getLogistics().getTotalSuppliesPerDay();
             float days = perDay > 0 ? pf.getCargo().getSupplies() / perDay : 999f;
@@ -186,17 +207,17 @@ final class Alerts {
         try {
             if (font == null) font = LazyFont.loadFont("graphics/fonts/insignia15LTaa.fnt");
             float sw = Global.getSettings().getScreenWidth(), sh = Global.getSettings().getScreenHeight();
-            Color text = new Color(255, 225, 180);
+            Color text = new Color(255, 225, 180), urgentText = new Color(255, 240, 235);
             float y = sh - 70f;
             for (Banner b : banners) {
-                if (b.d == null) b.d = font.createText(b.text, text, 16f, 700f);
+                if (b.d == null) b.d = font.createText(b.text, b.urgent ? urgentText : text, 16f, 700f);
                 float w = b.d.getWidth() + 36f, h = b.d.getHeight() + 14f, x = (sw - w) / 2f;
                 float fade = Math.min(1f, (b.until - now) / 800f);
                 GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
                 GL11.glDisable(GL11.GL_TEXTURE_2D);
                 GL11.glEnable(GL11.GL_BLEND);
                 GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-                GL11.glColor4f(0.08f, 0.04f, 0.02f, 0.85f * fade);
+                GL11.glColor4f(b.urgent ? 0.38f : 0.08f, b.urgent ? 0.03f : 0.04f, 0.02f, (b.urgent ? 0.92f : 0.85f) * fade);
                 GL11.glBegin(GL11.GL_QUADS);
                 GL11.glVertex2f(x, y - h);
                 GL11.glVertex2f(x + w, y - h);
@@ -204,7 +225,7 @@ final class Alerts {
                 GL11.glVertex2f(x, y);
                 GL11.glEnd();
                 float pulse = 0.6f + 0.4f * (float) Math.sin(now / 200.0);
-                GL11.glColor4f(1f, 0.45f, 0.15f, pulse * fade);
+                GL11.glColor4f(1f, b.urgent ? 0.1f : 0.45f, b.urgent ? 0.1f : 0.15f, pulse * fade);
                 GL11.glBegin(GL11.GL_QUADS);
                 GL11.glVertex2f(x, y - h);
                 GL11.glVertex2f(x + 5f, y - h);

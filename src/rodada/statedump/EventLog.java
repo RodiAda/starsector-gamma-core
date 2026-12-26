@@ -89,7 +89,15 @@ final class EventLog extends BaseCampaignEventListener {
             nowShips.put(m.getId(), m.getHullSpec().getHullName() + " \"" + m.getShipName() + "\"");
         }
         if (ships != null) {
-            for (Map.Entry<String, String> e : ships.entrySet()) if (!nowShips.containsKey(e.getKey())) add("ship left fleet (lost, sold or stored): " + e.getValue(), null);
+            for (Map.Entry<String, String> e : ships.entrySet()) {
+                if (nowShips.containsKey(e.getKey())) continue;
+                String place = null;
+                try {
+                    place = StorageSection.whereIsShip(sector, e.getKey());
+                } catch (Throwable ignored) { Diag.swallow(ignored);
+                }
+                add(place == null ? "ship left fleet (lost or sold): " + e.getValue() : "ship stored at " + place + ": " + e.getValue(), null);
+            }
             for (Map.Entry<String, String> e : nowShips.entrySet()) if (!ships.containsKey(e.getKey())) add("ship joined fleet: " + e.getValue(), null);
         }
         ships = nowShips;

@@ -578,6 +578,8 @@ def owned_items(kind):
             for ms in col.get("modStorages") or []:
                 if col.get("name") == cm.get("name") and ms.get("id") in here:
                     continue
+                if f"{col.get('name')} ({ms.get('name')})" in stored:
+                    continue
                 where = f"{col.get('name')}: {ms.get('name')}"
                 for line in ms.get("cargo") or []:
                     m = re.match(r"(.+) x(\d+)$", line)

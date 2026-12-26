@@ -32,10 +32,7 @@ final class ItemFit {
         Map<String, SpecialItemData> out = new LinkedHashMap<String, SpecialItemData>();
         List<CargoAPI> cargos = new ArrayList<CargoAPI>();
         cargos.add(Global.getSector().getPlayerFleet().getCargo());
-        for (MarketAPI pm : Misc.getPlayerMarkets(true)) {
-            SubmarketAPI st = pm.getSubmarket("storage");
-            if (st != null && st.getCargoNullOk() != null) cargos.add(st.getCargo());
-        }
+        for (StorageSection.Place p : StorageSection.places(Global.getSector())) if (p.market.isPlayerOwned()) cargos.add(p.cargo);
         for (CargoAPI cargo : cargos) {
             for (CargoStackAPI s : cargo.getStacksCopy()) {
                 SpecialItemData d = s.isSpecialStack() ? s.getSpecialDataIfSpecial() : null;

@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE))
 import sscodex  # noqa: E402
 
 REF = HERE.parent / "reference"
-VERSION = "2.3.0"
+VERSION = "2.3.1"
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MAX_TEXT = 60000
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0

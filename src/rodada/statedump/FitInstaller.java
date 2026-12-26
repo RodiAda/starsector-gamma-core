@@ -39,10 +39,13 @@ final class FitInstaller {
 
     private static String installOne(JSONObject f) throws Exception {
         String shipName = f.optString("ship", "").trim();
-        FleetMemberAPI mem = member(shipName);
+        JSONObject wanted = f.optJSONObject("weapons");
+        FleetMemberAPI mem = member(shipName, f.optString("hull", ""), wanted);
         if (mem == null) return "Autofit: no ship \"" + shipName + "\" in the fleet, fit skipped";
         HullVariantSpec v = ((HullVariantSpec) mem.getVariant()).clone();
         ShipHullSpecAPI hull = v.getHullSpec();
+        if (wanted != null && wanted.length() > 0 && fitting(hull, wanted) * 2 < wanted.length())
+            return "Autofit: the weapons do not match the slots of " + mem.getShipName() + " (" + hull.getHullName() + "), fit skipped";
         List<String> warn = new ArrayList<String>();
 
         for (String slot : new ArrayList<String>(v.getNonBuiltInWeaponSlots())) v.clearSlot(slot);
@@ -124,22 +127,30 @@ final class FitInstaller {
         return res;
     }
 
+    private static int ownVariant(List<SavedVariantData.VariantResolver> list, String exactName) {
+        for (int i = 0; i < list.size(); i++) {
+            SavedVariantData.VariantResolver r = list.get(i);
+            if (r == null || r.variantIdIfStock != null || r.variant == null) continue;
+            String dn = r.variant.getDisplayName();
+            if (dn == null) continue;
+            boolean own = dn.startsWith(LEGACY_PREFIX) || dn.startsWith(Cfg.advisorName());
+            if (own && (exactName == null || exactName.equals(dn))) return i;
+        }
+        return -1;
+    }
+
     private static int place(HullVariantSpec v) {
         SavedVariantData svd = (SavedVariantData) Global.getSector().getAutofitVariants();
         String base = SavedVariantData.getBaseHullId((com.fs.starfarer.loading.specs.g) v.getHullSpec());
         SavedVariantData.VariantArray va = svd.getVisible(base);
         List<SavedVariantData.VariantResolver> list = va.getVariants();
-        int at = -1;
-        for (int i = 0; i < list.size() && at < 0; i++) {
-            SavedVariantData.VariantResolver r = list.get(i);
-            if (r == null || r.variantIdIfStock != null || r.variant == null) continue;
-            String dn = r.variant.getDisplayName();
-            if (dn != null && (dn.startsWith(LEGACY_PREFIX) || dn.startsWith(Cfg.advisorName()))) {
-                va.remove(i, r.variant.getHullVariantId(), svd.getVariantMap());
-                at = i;
-            }
-        }
+        int at = ownVariant(list, v.getDisplayName());
+        if (at >= 0) va.remove(at, list.get(at).variant.getHullVariantId(), svd.getVariantMap());
         for (int i = 0; i < list.size() && at < 0; i++) if (list.get(i) == null) at = i;
+        if (at < 0) {
+            at = ownVariant(list, null);
+            if (at >= 0) va.remove(at, list.get(at).variant.getHullVariantId(), svd.getVariantMap());
+        }
         if (at < 0) {
             at = list.size() - 1;
             SavedVariantData.VariantResolver r = list.get(at);
@@ -150,15 +161,46 @@ final class FitInstaller {
         return at;
     }
 
-    private static FleetMemberAPI member(String name) {
+    private static int fitting(ShipHullSpecAPI hull, JSONObject weapons) {
+        int n = 0;
+        Iterator<?> it = weapons.keys();
+        while (it.hasNext()) {
+            String key = String.valueOf(it.next());
+            WeaponSlotAPI slot = slot(hull, key);
+            WeaponSpecAPI spec = weapon(weapons.optString(key));
+            if (slot != null && spec != null && slot.weaponFits(spec)) n++;
+        }
+        return n;
+    }
+
+    private static boolean sameHull(FleetMemberAPI m, String hull) {
+        String h = norm(hull).replace(" (d)", "");
+        if (h.isEmpty()) return false;
+        return norm(m.getHullSpec().getHullName()).replace(" (d)", "").equals(h) || norm(m.getHullId()).equals(h)
+                || norm(m.getHullSpec().getBaseHullId()).equals(h);
+    }
+
+    private static FleetMemberAPI choose(List<FleetMemberAPI> found, String hull, JSONObject weapons) {
+        FleetMemberAPI best = null;
+        int bestScore = -1;
+        for (FleetMemberAPI m : found) {
+            int score = (sameHull(m, hull) ? 1000 : 0) + (weapons == null ? 0 : fitting(m.getHullSpec(), weapons));
+            if (score > bestScore) {
+                best = m;
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+
+    private static FleetMemberAPI member(String name, String hull, JSONObject weapons) {
         String n = norm(name);
         if (n.isEmpty()) return null;
         List<FleetMemberAPI> all = Global.getSector().getPlayerFleet().getFleetData().getMembersListCopy();
-        for (FleetMemberAPI m : all) if (norm(m.getShipName()).equals(n)) return m;
-        for (FleetMemberAPI m : all) {
-            String sn = norm(m.getShipName());
-            if (sn.endsWith(" " + n) || sn.endsWith(n)) return m;
-        }
+        List<FleetMemberAPI> found = new ArrayList<FleetMemberAPI>();
+        for (FleetMemberAPI m : all) if (norm(m.getShipName()).equals(n)) found.add(m);
+        if (found.isEmpty()) for (FleetMemberAPI m : all) if (norm(m.getShipName()).endsWith(n)) found.add(m);
+        if (!found.isEmpty()) return choose(found, hull, weapons);
         FleetMemberAPI only = null;
         for (FleetMemberAPI m : all) {
             if (norm(m.getHullSpec().getHullName()).equals(n) || norm(m.getHullId()).equals(n)) {

@@ -206,6 +206,7 @@ final class ColonyDetail {
     private static JSONObject buildMenu(MarketAPI m) throws Exception {
         JSONArray can = new JSONArray();
         JSONArray cannot = new JSONArray();
+        JSONArray later = new JSONArray();
         java.util.Set<String> seen = new java.util.HashSet<String>();
         boolean aotd = ModSections.enabled("aotd_vok");
         for (IndustrySpecAPI spec : Global.getSettings().getAllIndustrySpecs()) {
@@ -226,6 +227,7 @@ final class ColonyDetail {
                 continue;
             }
             if (!show || spec.hasTag("hidden") || ind.isHidden()) continue;
+            if (BuildForecast.alreadyUpgradedPast(m, spec)) continue;
             String research = null;
             if (aotd) {
                 try {
@@ -266,7 +268,12 @@ final class ColonyDetail {
                     }
                 } catch (Throwable ignored) { Diag.swallow(ignored);
                 }
-                can.put(o);
+                boolean steps = false;
+                try {
+                    steps = BuildForecast.addMissingSteps(m, spec, ind, o);
+                } catch (Throwable ignored) { Diag.swallow(ignored);
+                }
+                (steps ? later : can).put(o);
             } else {
                 if (research != null) {
                     o.put("reason", "AoTD research needed: " + research);
@@ -280,8 +287,9 @@ final class ColonyDetail {
             }
         }
         JSONObject o = new JSONObject();
-        o.put("note", "wouldProduce/wouldConsume: output with all inputs supplied at the current size (perMonth = real units with Theory of Toolbox); menuPath: where the build menu hides it, expand the row menuRow; upgradeOf: takes that building's slot instead of a new one");
+        o.put("note", "wouldProduce/wouldConsume: output with all inputs supplied at the current size (perMonth = real units with Theory of Toolbox); menuPath: where the build menu hides it, expand the row menuRow; upgradeOf: takes that building's slot instead of a new one; onlyAsUpgrade: cannot be built directly, buildFirst lists the buildings that must be finished before it, in order, wholePathCost and wholePathDays include them");
         o.put("canBuild", can);
+        if (later.length() > 0) o.put("onlyAsUpgrade", later);
         o.put("shownButLocked", cannot);
         return o;
     }
@@ -312,7 +320,7 @@ final class ColonyDetail {
         return a;
     }
 
-    private static final java.util.Set<String> VANILLA_SUBMARKETS = new java.util.HashSet<String>(java.util.Arrays.asList(
+    static final java.util.Set<String> VANILLA_SUBMARKETS = new java.util.HashSet<String>(java.util.Arrays.asList(
             "open_market", "black_market", "generic_military", "storage", "local_resources"));
 
     static JSONArray modStorages(MarketAPI m) throws Exception {

@@ -33,6 +33,7 @@ BATTLE_HISTORY = COMMON / "claude_battle_history.json.data"
 OMNI_FILES = ["claude_omni_markets.json.data", "claude_omni_battle.json.data", "claude_omni_combat.json.data"]
 MEMORY_LIMIT = 40
 LANG = os.environ.get("SS_ADVISOR_LANG", "English").strip() or "English"
+NAME = os.environ.get("SS_ADVISOR_NAME", "Gamma Core").strip() or "Gamma Core"
 WORKDIR = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ss-advisor"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 SINGLETON_PORT = 47611
@@ -85,13 +86,14 @@ Standing rules:
   as a plan, with how many points they need. Effects of any skill, mod skills included, are in game-skills.json (exact
   in-game text); Second-in-Command aptitudes of all mods are in reference/skills.md.
 - Autofit: whenever you recommend a complete loadout for one ship, also add one line per ship (max 4) before the
-  HIGHLIGHT line: FIT: {{"ship":"<exact ship name>","name":"<2-3 word label>","weapons":{{"<slot id>":"<weapon id>"}},
+  HIGHLIGHT line: FIT: {{"ship":"<exact ship name>","hull":"<hull name>","name":"<2-3 word label>","weapons":{{"<slot id>":"<weapon id>"}},
   "wings":["<wing id>"],"hullmods":["<hullmod id>"],"vents":N,"caps":N}} as one line of valid JSON. Slot ids are the
   first token of refitShip.slots / loadout.slots entries (e.g. "WS 001"); weapon ids are in [brackets] in
   loadout.slots, cargo, availableWeapons and the reference files; names work too if you lack the id. List every slot
   you want filled, only weapons that fit the slot's size and type, keep OP within the ship's max, and leave s-mods,
   built-ins and d-mods out (they stay). "hullmods" REPLACES the ship's hullmods: list every
-  non-built-in hullmod the ship should keep, not only new ones; an empty list keeps the current hullmods unchanged. The mod puts it into the game's Autofit menu for that hull as "Claude <label>";
+  non-built-in hullmod the ship should keep, not only new ones; an empty list keeps the current hullmods unchanged. The mod puts it into the game's Autofit menu for that hull as "{name} <label>" (24 characters at most);
+  always call it by that name, and name the ship's hull, since two ships can share a name;
   the player picks it there and the game fits it from cargo and storage itself. Mention that in one short sentence.
 - Highlighting: after the answer, add one last line "HIGHLIGHT: name; name; ..." with up to 6 things you recommend
   that the player will see on the current screen: dialog options (copy the option text exactly), tabs and buttons to
@@ -147,7 +149,9 @@ guessing numbers; grep by name first, the files are large. Do not mention the fi
   Ruined Infrastructure restores to, with cost, days and whether it can start now; modStorages lists what sits in
   mod buildings' own storages (Restoration Docks queue, Engineering Hub, warehouses, museum); conditionTexts has each condition's tooltip; aotdDevelopmentPlan is the chosen plan.
   buildMenu entries carry wouldProduce/wouldConsume/wouldEarnFlat (compare options by these), upgradeOf (reuses that
-  building's slot) and menuPath: tell the player which row to expand. cancelRefunds: money lost by cancelling a
+  building's slot) and menuPath: tell the player which row to expand. buildMenu.onlyAsUpgrade cannot be
+  built directly: name the first building from buildFirst as the thing to build now, the target as its later upgrade,
+  and quote wholePathCost and wholePathDays. cancelRefunds: money lost by cancelling a
   construction; name it before advising to cancel. monthForecast (colony and world.finances) is the expected month
   result: use it, not thisMonthSoFar. world.aotdDevelopmentPlans: plans are chosen only when a colony is founded.
   synergies (AoTD) has the planet's synergy efficiency with its sources, active and inactive synergies with their
@@ -160,6 +164,9 @@ guessing numbers; grep by name first, the files are large. Do not mention the fi
   ship and every ship for sale carries "strength", so a purchase adds that number (an officer raises it further).
   Compare with enemy fleets' strength the same way. Pirate base intel carries tier, and once the base is located,
   station (its modules) and stationStrength; patrols around the base come on top. Unlocated means nobody knows yet.
+- Raids and expeditions against the player's colonies are in state.intel with their full text: target system, days
+  until departure and arrival, assessment. A police raid (Sectorpol) stays friendly unless the player ticks "Resist the
+  raid" in that intel entry: "Your forces will comply" means it is not ticked yet, so remind the player.
 - Intel texts (world intelDetails) hold mission and event terms and rewards; read them before saying a reward is unknown.
 - Trends: trends shows how credits and each colony moved over 7/30/90 days, the last months' net, and sinceAdvice
   what changed since your recent advice. Use it to say whether earlier advice worked, and change course if it did not.
@@ -173,6 +180,16 @@ guessing numbers; grep by name first, the files are large. Do not mention the fi
 - Travel and combat: state.location.abilities has cooldowns; terrainHere and route.terrainOnStraightLine show
   deep hyperspace, storms and slipstreams (storm state is only simulated near the player). Fleet summaries carry
   effectiveStrength and strengthVsPlayer (above 1 = stronger than the player's fleet).
+- Can the player win: never judge by strengthVsPlayer alone, it flatters large fleets and says nothing about ship
+  types. Take the WORSE of strengthVsPlayer and combatDPVsPlayer (enemy combat DP / own combat DP; mothballed and
+  civilian ships are left out of both). Up to 0.5: a safe win. 0.5-0.8: winnable with losses, name the main danger.
+  Above 0.8: an even fight or worse, say so first and advise leaving unless the player has a reason to take it. Move
+  one step towards danger for each of these: much phaseShipsDP or high-tech / Remnant / Exo-Tech / Threat ships,
+  several enemy officers, a station, a second enemy fleet nearby, own key ships damaged or below 50% CR, little
+  supplies for the repairs. fleetPoints of the whole fleet count mothballed and civilian ships: do not compare them.
+  When the verdict is even or worse, tell the player to leave, save in a separate slot and come back if they want to
+  try, and say what is at stake (ships in tow, cargo, few supplies). If the player says they lost this fight before,
+  that outweighs every number: do not advise the same fight with the same fleet.
 - state.storyPointUses lists ships with free s-mod slots and improvable industries. colonies[].terraforming lists
   every Terraforming & Station Construction project with canStart, what is missing, days and condition changes.
   reference/item_sources.md says where an item drops (Research Databank: ruins, research and mining stations, etc.).
@@ -191,7 +208,7 @@ guessing numbers; grep by name first, the files are large. Do not mention the fi
   Menu Overhaul upgrade queues). world-exploration.json now also lists mod objects (fromMod, with the game's own
   description): Vaults of Knowledge sites, RAT abyss facilities, SotF stations, Ship Mastery probes, weapon caches.
 - Unsalvaged finds: world-knownSalvage.json lists what the player found and left: answer "what did I leave, what does it
-  need, who guards it" from it, nearest first, compare requires with youHave and defenders.strengthVsPlayer with 1.
+  need, who guards it" from it, nearest first, compare requires with youHave and judge defenders by the "can the player win" rule.
   Lead with the big finds (stations, habitats, motherships, cryosleepers, caches, ruinsAndFacilities: unexplored ruins
   and unlooted Pre Collapse Facilities); derelict ships, debris and cargo pods only last, they drift off within days.
   Cargo pods with stabilized=true are the player's own stash (contents, daysLeft, system or hyperspace near which star).
@@ -672,7 +689,7 @@ def ensure_reference():
 
 
 WORLD_NOTES = {
-    "storage": ": everything stored at every market (system, distance, storage fee, item base value, ships with size,"
+    "storage": ": every storage of the player, items and ships: market storages, abandoned stations and the colony buildings' own storages such as \"Urodsk (Research Facility)\"; say exactly which one holds the thing (system, distance, storage fee, item base value, ships with size,"
                " DP, d-mods, crew, cargo, fuel) plus colony stockpiles",
     "systems": ": every star system: claimedBy, factions and markets with stations, stars, stable locations,"
                " objectives, Industrial Evolution defenses (artillery stations, watchtowers, lighthouses, drone nests; type and"
@@ -1150,7 +1167,7 @@ def log_timing(text):
 def ask_model(prompt, system, model, max_turns=None):
     DATA.mkdir(parents=True, exist_ok=True)
     lang = {"ru": "Russian", "en": "English"}.get(LANG.lower(), LANG)
-    system = system.format(lang=lang)
+    system = system.format(lang=lang, name=NAME)
     who = llm.provider() + (" " + model if model else "")
 
     def call(text, turns, tools):
@@ -1277,7 +1294,7 @@ def run(kind, question=None):
         log_timing(f"{'F10' if question else 'F9'} context {time.time() - t_ctx:.1f}s, {situation(state)}")
         if recent:
             prompt += "\n\nEarlier chat since the game was started:\n" + "\n".join(
-                ("Player: " if m["role"] == "you" else "Claude: ") + " / ".join(m["lines"]) for m in recent)
+                ("Player: " if m["role"] == "you" else NAME + ": ") + " / ".join(m["lines"]) for m in recent)
         if question:
             prompt += "\n\nPlayer's question: " + question.lstrip().lstrip("!").strip()
             text, marks, fits = split_highlight(ask_model(prompt, QA_RULES + (OMNI_NOTE if omni else ""), QA_MODEL))

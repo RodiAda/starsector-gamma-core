@@ -88,6 +88,48 @@ final class BuildForecast {
         o.put("menuPath", String.join(" > ", path));
     }
 
+    private static List<IndustrySpecAPI> ancestors(IndustrySpecAPI spec) {
+        List<IndustrySpecAPI> chain = new ArrayList<IndustrySpecAPI>();
+        IndustrySpecAPI cur = spec;
+        for (int i = 0; i < 10 && cur != null && cur.getDowngrade() != null && !cur.getDowngrade().isEmpty(); i++) {
+            cur = Global.getSettings().getIndustrySpec(cur.getDowngrade());
+            if (cur == null || chain.contains(cur) || cur == spec) break;
+            chain.add(0, cur);
+        }
+        return chain;
+    }
+
+    static boolean alreadyUpgradedPast(MarketAPI m, IndustrySpecAPI spec) {
+        for (Industry ind : m.getIndustries()) {
+            for (IndustrySpecAPI a : ancestors(ind.getSpec())) {
+                if (a.getId().equals(spec.getId())) return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean addMissingSteps(MarketAPI m, IndustrySpecAPI spec, Industry target, JSONObject o) throws Exception {
+        List<IndustrySpecAPI> chain = ancestors(spec);
+        int have = -1;
+        for (int i = 0; i < chain.size(); i++) {
+            if (m.hasIndustry(chain.get(i).getId())) have = i;
+        }
+        JSONArray first = new JSONArray();
+        float cost = target.getBuildCost(), days = target.getBuildTime();
+        for (int i = have + 1; i < chain.size(); i++) {
+            Industry step = m.instantiateIndustry(chain.get(i).getId());
+            if (step == null) continue;
+            first.put(step.getCurrentName());
+            cost += step.getBuildCost();
+            days += step.getBuildTime();
+        }
+        if (first.length() == 0) return false;
+        o.put("buildFirst", first);
+        o.put("wholePathCost", Math.round(cost));
+        o.put("wholePathDays", Math.round(days));
+        return true;
+    }
+
     static JSONArray cancelRefunds(MarketAPI m) throws Exception {
         JSONArray a = new JSONArray();
         float fraction = Global.getSettings().getFloat("industryRefundFraction");

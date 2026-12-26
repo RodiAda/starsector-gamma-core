@@ -275,6 +275,10 @@ final class SalvageSection {
             if (pf.getEffectiveStrength() > 0) o.put("strengthVsPlayer", Json.round1(f.getEffectiveStrength() / pf.getEffectiveStrength()));
         } catch (Throwable ignored) { Diag.swallow(ignored);
         }
+        try {
+            ShipSection.addForceComparison(f, o);
+        } catch (Throwable ignored) { Diag.swallow(ignored);
+        }
         Map<String, Integer> ships = new LinkedHashMap<String, Integer>();
         for (FleetMemberAPI m : f.getFleetData().getMembersListCopy()) {
             String k = m.getHullSpec().getHullName() + (m.isStation() ? " (station)" : "");

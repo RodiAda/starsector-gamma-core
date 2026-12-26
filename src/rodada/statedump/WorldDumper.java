@@ -1,13 +1,11 @@
 package rodada.statedump;
 
 import com.fs.starfarer.api.Global;
-import com.fs.starfarer.api.campaign.CargoAPI;
 import com.fs.starfarer.api.campaign.PlanetAPI;
 import com.fs.starfarer.api.campaign.SectorAPI;
 import com.fs.starfarer.api.campaign.StarSystemAPI;
 import com.fs.starfarer.api.campaign.econ.MarketAPI;
 import com.fs.starfarer.api.campaign.econ.MarketConditionAPI;
-import com.fs.starfarer.api.fleet.FleetMemberAPI;
 import com.fs.starfarer.api.util.Misc;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -50,7 +48,7 @@ final class WorldDumper {
         Json.put(root, "exploration", new Json.Section() { public Object get() throws Exception { return ExploreSection.explore(sector, false); } });
         Json.put(root, "savedVariants", new Json.Section() { public Object get() throws Exception { return MoreSections.savedVariants(sector); } });
         Json.put(root, "customProduction", new Json.Section() { public Object get() throws Exception { return MoreSections.production(sector); } });
-        Json.put(root, "storage", new Json.Section() { public Object get() throws Exception { return storage(sector); } });
+        Json.put(root, "storage", new Json.Section() { public Object get() throws Exception { return StorageSection.dump(sector); } });
         Store.writeSplit(FILE_NAME, root, false);
     }
 
@@ -107,49 +105,6 @@ final class WorldDumper {
             JSONArray inds = new JSONArray();
             for (com.fs.starfarer.api.campaign.econ.Industry ind : m.getIndustries()) inds.put(ind.getCurrentName());
             o.put("industries", inds);
-            a.put(o);
-        }
-        return a;
-    }
-
-    private static JSONArray storage(SectorAPI sector) throws Exception {
-        JSONArray a = new JSONArray();
-        for (MarketAPI m : sector.getEconomy().getMarketsCopy()) {
-            CargoAPI c = Misc.getStorageCargo(m);
-            if (c == null) continue;
-            boolean hasShips = !c.getMothballedShips().getMembersListCopy().isEmpty();
-            if (c.getStacksCopy().isEmpty() && !hasShips) continue;
-            JSONObject o = new JSONObject();
-            o.put("market", m.getName());
-            o.put("system", m.getStarSystem() == null ? "hyperspace" : m.getStarSystem().getName());
-            o.put("faction", m.getFaction().getDisplayName());
-            if (m.getPrimaryEntity() != null) o.put("distanceLY", Json.round1(Misc.getDistanceLY(sector.getPlayerFleet().getLocationInHyperspace(), m.getPrimaryEntity().getLocationInHyperspace())));
-            try {
-                int fee = Misc.getStorageCostPerMonth(m);
-                if (fee > 0 && !m.isPlayerOwned()) o.put("storageFeePerMonth", fee);
-            } catch (Throwable ignored) { Diag.swallow(ignored);
-            }
-            o.put("items", Json.stacks(c, 2000));
-            float value = 0f;
-            for (com.fs.starfarer.api.campaign.CargoStackAPI st : c.getStacksCopy()) value += st.getBaseValuePerUnit() * st.getSize();
-            o.put("itemsBaseValue", Math.round(value));
-            JSONArray ships = new JSONArray();
-            for (FleetMemberAPI fm : c.getMothballedShips().getMembersListCopy()) {
-                try {
-                    ships.put(ColonyPlanner.shipLine(fm));
-                } catch (Throwable t) { Diag.swallow(t);
-                    ships.put(fm.getHullSpec().getHullName() + " \"" + fm.getShipName() + "\"");
-                }
-            }
-            if (ships.length() > 0) o.put("ships", ships);
-            a.put(o);
-        }
-        for (MarketAPI m : Misc.getPlayerMarkets(true)) {
-            CargoAPI lc = Misc.getLocalResourcesCargo(m);
-            if (lc == null || lc.getStacksCopy().isEmpty()) continue;
-            JSONObject o = new JSONObject();
-            o.put("market", m.getName() + " (colony stockpiles: local resources usable for construction and defense)");
-            o.put("items", Json.stacks(lc, 2000));
             a.put(o);
         }
         return a;

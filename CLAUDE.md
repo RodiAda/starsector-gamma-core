@@ -56,13 +56,24 @@ File names keep the `claude_` prefix for compatibility; what the player sees is 
 
 ### Building and month forecasts
 `BuildForecast` is the **only** place for what an unbuilt building would produce (the industry is applied to a market clone the
-way the game's own tooltip does it), where the build menu hides it (`menuPath`, from the spec's `downgrade` chain) and what
+way the game's own tooltip does it), which buildings must stand before it (`addMissingSteps` → `buildMenu.onlyAsUpgrade`),
+where the build menu hides it (`menuPath`, from the spec's `downgrade` chain) and what
 cancelling a construction refunds (`industryRefundFraction` once progress has started, full before). `MonthForecast` gives the expected month
 result: Theory of Toolbox's own estimate per colony, last month's salaries and fleet on top. `SynergySection` reads the AoTD
 synergies, `AotdSection.developmentPlans` the colony plans (fixed once the colony is founded).
 `TotMarket` writes `aotdEconomy.commodities` (sector and own production, shares, demand events) and
 `productionLines` (recipes per colony building; previews are cached for 5 minutes). `Convoys` lists only legal trade
 routes of the player's colonies. `SopSection` has policies, monopolies (production share) and faction goals.
+
+### Storages
+`StorageSection.places` is the **only** list of the player's storages (market storage, stations outside the economy,
+colony buildings with their own free storage). `world.storage`, `ItemFit` and the "ship stored at" events use it;
+`ss-state where <name>` searches the fleet and all of them.
+
+### Fleet comparison
+`ShipSection.combatForce` is the **only** place that counts a fleet's fighting ships (DP, FP, phase DP; mothballed and
+civilian ships left out). `addForceComparison` adds it with `combatDPVsPlayer` to every other fleet's summary. The
+advisor's verdict rule ("Can the player win" in `ss-advisor`) takes the worse of it and `strengthVsPlayer`.
 
 ### Colony items
 `ItemFit` is the **only** place that says whether an owned colony item (special items in fleet cargo and storages) can be used:
@@ -78,7 +89,8 @@ vanilla cargo cost.
 ### In-game interface
 `ChatWindow`/`ChatHostDialog`/`Panel` — the chat window. `Toast` — the answer popup.
 `Highlighter`, `MapMarkers` — highlight what the advisor named, in the UI and on the map.
-`Alerts` — warnings (supplies, fuel, pursuit, CR…). `CoreHook` + `FitInstaller`
+`Alerts` — warnings (supplies, fuel, pursuit, CR…); `ColonyThreats` raises the red EMERGENCY ones (raids by days to
+arrival, colony crises by progress), each step once. `CoreHook` + `FitInstaller`
 put a suggested loadout into the refit screen's autofit list. `ShiftDigitFix` works around
 LWJGL turning Shift+digit into the wrong key.
 

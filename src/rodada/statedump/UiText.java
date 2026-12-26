@@ -40,6 +40,12 @@ final class UiText {
         return text;
     }
 
+    static String fresh(IntelInfoPlugin i) {
+        String text = build(i, true);
+        cache.put(i, new Object[]{text, System.currentTimeMillis()});
+        return text;
+    }
+
     interface Painter {
         void paint(TooltipMakerAPI t) throws Exception;
     }

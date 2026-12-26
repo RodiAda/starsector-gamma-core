@@ -37,7 +37,8 @@ one place and hands them to a language model that can read them and reason about
 - **Autofit.** A suggested loadout appears in the refit screen's autofit list. The game installs it from your
   cargo and storage.
 - **Alerts** without any model calls: supplies running out, not enough fuel to reach a market, a stronger
-  fleet chasing you, a colony under attack.
+  fleet chasing you, a colony under attack. Raids on your colonies and colony crises get a red EMERGENCY banner
+  that pauses the game.
 - **Live campaign data in JSON**, written to `saves/common/claude_*.json.data`, for your own tools.
 
 ## Requirements

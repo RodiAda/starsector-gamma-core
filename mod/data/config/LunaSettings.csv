@@ -22,6 +22,11 @@ sd_al_artillery,Hostile artillery has you in sight,Boolean,TRUE,,"Industrial Evo
 sd_al_colonyAttack,Colony under attack,Boolean,TRUE,,"A hostile fleet targets one of your colonies.",,,Alerts
 sd_al_colonyStability,Colony stability critical,Boolean,TRUE,,,,,Alerts
 sd_al_stabilityAt,Stability alert at or below,Int,2,,,0,10,Alerts
+sd_al_raid,EMERGENCY: raid on a colony,Boolean,TRUE,,"A raid or expedition is heading for one of your colonies: when it is announced, 30, 14 and 5 days before arrival and on arrival. Reminds you when a police raid is not set to be resisted.",,,Alerts
+sd_al_crisis,EMERGENCY: colony crisis,Boolean,TRUE,,"The Colony Crises bar is close to full: at the percentage below and again at 95%%.",,,Alerts
+sd_al_crisisAt,Crisis alert at (%%),Int,80,,,10,94,Alerts
+sd_al_homeBuffer,Days to spare on the way home,Int,10,,"FLY HOME NOW is raised when a raid or a crisis is closer than your way home plus 20%% plus this many days.",0,90,Alerts
+sd_al_emergencyPause,Pause the game on EMERGENCY,Boolean,TRUE,,,,,Alerts
 sd_al_opt,Optional,Header,Optional (off by default),,,,,Alerts
 sd_al_cr,Ships with low CR,Boolean,FALSE,,,,,Alerts
 sd_al_crAt,CR alert below (%%),Int,40,,,1,100,Alerts

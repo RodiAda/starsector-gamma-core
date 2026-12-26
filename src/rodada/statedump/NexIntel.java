@@ -24,4 +24,9 @@ final class NexIntel {
         if (f.isPlayerSpawned()) o.put("playerLaunched", true);
         return o;
     }
+
+    static boolean policeRaidNotResisted(IntelInfoPlugin i) {
+        return i instanceof exerelin.campaign.intel.hostileactivity.PoliceRaidFGI
+                && !((exerelin.campaign.intel.hostileactivity.PoliceRaidFGI) i).getResist();
+    }
 }

@@ -4,7 +4,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sscodex  # noqa: E402
 
 d = sscodex.COMMON
-commands = {k for k in sscodex.DUMPS if not k.startswith("ref-")} | {"brief", "trade", "history"}
+commands = {k for k in sscodex.DUMPS if not k.startswith("ref-")} | {"brief", "trade", "history", "where"}
 
 
 def load(name):
@@ -37,7 +37,9 @@ def brief():
     lg = s.get("logistics") or {}
     print(f"[{age(s)}] {s['gameDate']}{' PAUSED' if s.get('paused') else ''} | {pl['name']} lvl {pl['level']} (xp to next {pl.get('xpToNextLevel')}) SP {pl['storyPoints']} skillpts {pl['skillPoints']} | {pl['credits']:,} cr")
     print(f"at: {L.get('where')} | dialog: {L.get('interactingWith')} | transponder {'ON' if L.get('transponderOn') else 'OFF'}")
-    print(f"fleet {f['fleetPoints']} FP, {len(f['ships'])} ships | supplies {f['supplies']} ({lg.get('daysOfSupplies')} d) | fuel {f['fuel']}/{f['maxFuel']} ({lg.get('rangeLY')} LY) | crew {f['crew']}/{f['maxPersonnel']} marines {f['marines']} | cargo {f['cargoUsed']}/{f['cargoMax']}")
+    cf = f.get("combatForce") or {}
+    fighting = f" (fighting: {cf['fleetPoints']} FP, {cf['dp']} DP, {cf['ships']} ships)" if cf else ""
+    print(f"fleet {f['fleetPoints']} FP, {len(f['ships'])} ships{fighting} | supplies {f['supplies']} ({lg.get('daysOfSupplies')} d) | fuel {f['fuel']}/{f['maxFuel']} ({lg.get('rangeLY')} LY) | crew {f['crew']}/{f['maxPersonnel']} marines {f['marines']} | cargo {f['cargoUsed']}/{f['cargoMax']}")
     if lg.get("daysUntilFleetFullyReady"):
         print(f"fleet fully repaired in ~{lg['daysUntilFleetFullyReady']} d")
     r = s.get("route")
@@ -117,12 +119,40 @@ def history(args):
         print(f"{x['date']}: {x['credits']:>10,} cr | sup {x['supplies']} fuel {x['fuel']} | {x['fleetPoints']} FP lvl {x['level']}")
 
 
+def where(words):
+    q = " ".join(words).strip().lower()
+    if not q:
+        sys.exit("usage: ss-state where <part of a ship or item name>")
+    found = []
+    _, st = need("state")
+    for sh in (st.get("fleet") or {}).get("ships", []):
+        name = f'{sh.get("hull")} "{sh.get("name")}"'
+        if q in name.lower():
+            found.append(f"fleet: {name}, captain {sh.get('captain') or 'none'}")
+    cargo = st.get("cargo") or []
+    for i in cargo.get("items", []) if isinstance(cargo, dict) else cargo:
+        if q in str(i.get("name", "")).lower():
+            found.append(f"fleet cargo: {i['name']} x{i.get('qty')}")
+    _, w = need("world")
+    for p in w.get("storage", []):
+        at = f"{p.get('market')}" + (f", {p['distanceLY']} LY" if p.get("distanceLY") is not None else "")
+        for sh in p.get("ships", []):
+            if q in sh.get("ship", "").lower():
+                found.append(f"{at}: {sh['ship']}")
+        for i in p.get("items", []):
+            if q in str(i.get("name", "")).lower():
+                found.append(f"{at}: {i['name']} x{i.get('qty')}")
+    print("\n".join(found) if found else f'"{q}" is not in the fleet or in any storage')
+
+
 args = sys.argv[1:]
 kind = args.pop(0) if args and args[0] in commands else "state"
 if os.environ.get("SS_NO_PING") != "1" and (not kind.startswith("omni") or "--ok" in args):
     ping(kind if not kind.startswith("omni") else "omniscient data")
 if kind == "brief":
     brief(); sys.exit()
+if kind == "where":
+    where(args); sys.exit()
 if kind == "trade":
     trade(args); sys.exit()
 if kind == "history":

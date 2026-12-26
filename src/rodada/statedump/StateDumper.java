@@ -308,6 +308,7 @@ public final class StateDumper {
         CargoAPI c = pf.getCargo();
         JSONObject o = new JSONObject();
         o.put("fleetPoints", pf.getFleetPoints());
+        Json.put(o, "combatForce", new Json.Section() { public Object get() throws Exception { return ShipSection.combatForce(Global.getSector().getPlayerFleet()); } });
         o.put("burn", Json.round1(pf.getFleetData().getMinBurnLevel()));
         o.put("supplies", Math.round(c.getSupplies()));
         o.put("suppliesPerDay", Json.round1(pf.getLogistics().getTotalSuppliesPerDay()));

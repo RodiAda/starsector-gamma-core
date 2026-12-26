@@ -15,6 +15,8 @@ import java.util.Map;
 import java.util.TreeMap;
 
 final class ShipSection {
+    private static final float READY_CR = 0.5f;
+
     private ShipSection() {
     }
 
@@ -172,6 +174,48 @@ final class ShipSection {
         return o;
     }
 
+    static JSONObject combatForce(CampaignFleetAPI f) throws Exception {
+        int ships = 0, large = 0, notReady = 0, civilian = 0;
+        float dp = 0f, phase = 0f, mothballed = 0f;
+        int fp = 0;
+        for (FleetMemberAPI m : f.getFleetData().getMembersListCopy()) {
+            float cost = m.getDeploymentPointsCost();
+            if (m.isMothballed()) {
+                mothballed += cost;
+                continue;
+            }
+            if (m.isCivilian()) {
+                civilian++;
+                continue;
+            }
+            ships++;
+            dp += cost;
+            fp += m.getFleetPointCost();
+            if (m.isPhaseShip()) phase += cost;
+            if (m.isCapital() || m.isCruiser() || m.isStation()) large++;
+            if (m.getRepairTracker() != null && m.getRepairTracker().getCR() < READY_CR) notReady++;
+        }
+        JSONObject o = new JSONObject();
+        o.put("dp", Math.round(dp));
+        o.put("fleetPoints", fp);
+        o.put("ships", ships);
+        o.put("cruisersAndCapitals", large);
+        if (phase > 0f) o.put("phaseShipsDP", Math.round(phase));
+        if (notReady > 0) o.put("shipsBelow50CR", notReady);
+        if (civilian > 0) o.put("civilianShipsLeftOut", civilian);
+        if (mothballed > 0f) o.put("mothballedDPLeftOut", Math.round(mothballed));
+        return o;
+    }
+
+    static void addForceComparison(CampaignFleetAPI f, JSONObject o) throws Exception {
+        JSONObject force = combatForce(f);
+        o.put("combatForce", force);
+        CampaignFleetAPI pf = Global.getSector().getPlayerFleet();
+        if (pf == null || pf == f) return;
+        int own = combatForce(pf).getInt("dp");
+        if (own > 0) o.put("combatDPVsPlayer", Json.round1(force.getInt("dp") / (float) own));
+    }
+
     static JSONObject fleetSummary(CampaignFleetAPI f, boolean full) throws Exception {
         JSONObject o = new JSONObject();
         o.put("name", f.getFullName());
@@ -182,6 +226,10 @@ final class ShipSection {
             o.put("effectiveStrength", Math.round(st));
             com.fs.starfarer.api.campaign.CampaignFleetAPI pf = com.fs.starfarer.api.Global.getSector().getPlayerFleet();
             if (pf != null && pf != f && pf.getEffectiveStrength() > 0) o.put("strengthVsPlayer", Json.round1(st / pf.getEffectiveStrength()));
+        } catch (Throwable ignored) { Diag.swallow(ignored);
+        }
+        try {
+            addForceComparison(f, o);
         } catch (Throwable ignored) { Diag.swallow(ignored);
         }
         if (f.getCommander() != null && !f.getCommander().isDefault()) o.put("commander", f.getCommander().getNameString() + " (lvl " + f.getCommander().getStats().getLevel() + ")");

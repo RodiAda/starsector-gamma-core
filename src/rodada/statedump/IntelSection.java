@@ -132,6 +132,12 @@ final class IntelSection {
             if (r.getSystem() != null) o.put("targetSystem", r.getSystem().getName());
             o.put("etaDays", Math.round(r.getETA()));
         }
+        if (i instanceof com.fs.starfarer.api.impl.campaign.intel.group.FleetGroupIntel && tags != null
+                && tags.contains(com.fs.starfarer.api.impl.campaign.ids.Tags.INTEL_COLONIES)) {
+            o.put("locationNote", "location is where the fleets start, the target is in text");
+            String text = UiText.fresh(i);
+            if (text != null) o.put("text", text);
+        }
         if (ModSections.enabled("nexerelin")) {
             Json.put(o, "nex", new Json.Section() { public Object get() throws Exception { return NexIntel.describe(i); } });
         }

@@ -17,6 +17,7 @@ public class StateDumpPlugin extends BaseModPlugin {
         Global.getSector().getListenerManager().addListener(new LootTracker(events), true);
         Global.getSector().getListenerManager().addListener(new Toast(), true);
         Global.getSector().getListenerManager().addListener(new CoreHook(), true);
+        Global.getSector().getListenerManager().addListener(new Hooks(), true);
         Global.getSector().getListenerManager().addListener(new ShiftDigitFix(), true);
         Global.getSector().addTransientScript(new StateDumpScript(events, new MarketCatalog()));
         StateDumper.dumpSafely("load");

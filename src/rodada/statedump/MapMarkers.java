@@ -46,7 +46,7 @@ final class MapMarkers {
     }
 
     private static boolean match(String s) {
-        return s != null && Highlighter.matchesMap(s);
+        return s != null && (Route.isTarget(s) || Highlighter.matchesMap(s));
     }
 
     private static boolean matches(SectorEntityToken e) {
@@ -78,7 +78,7 @@ final class MapMarkers {
 
     private static void scan() {
         List<Mark> out = new ArrayList<Mark>();
-        if (Highlighter.mapTargets().isEmpty()) {
+        if (Highlighter.mapTargets().isEmpty() && !Route.active()) {
             marks = out;
             return;
         }
@@ -255,7 +255,7 @@ final class MapMarkers {
                 mapWidget = null;
                 return;
             }
-            if (Highlighter.mapTargets().isEmpty()) return;
+            if (Highlighter.mapTargets().isEmpty() && !Route.active()) return;
             long now = System.currentTimeMillis();
             if (mapWidget == null || now - mapFound > 1000) {
                 mapWidget = findMap(CoreHook.coreUI(), 0);

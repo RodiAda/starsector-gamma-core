@@ -36,9 +36,18 @@ one place and hands them to a language model that can read them and reason about
   names get markers on the map.
 - **Autofit.** A suggested loadout appears in the refit screen's autofit list. The game installs it from your
   cargo and storage.
+- **Routes.** Ask for "a route through the Pre-Collapse Facilities", ruins, bounties or your own list of places. The
+  mod orders the stops within your fuel range, sets the course, marks the target and moves on when a stop is done.
+  Without the model: `/route facilities`, `/route ruins`, `/route bounties`, `/route Name; Name`, `/route skip`,
+  `/route cancel`, `/route`.
 - **Alerts** without any model calls: supplies running out, not enough fuel to reach a market, a stronger
   fleet chasing you, a colony under attack. Raids on your colonies and colony crises get a red EMERGENCY banner
   that pauses the game.
+- **Checks** without the model: a fight verdict in the encounter dialog that adds up every fleet on both sides, a
+  fleet check when you leave a market (crew, captains, readiness), a monthly report, a summary after a battle,
+  finished construction with possible upgrades, a verdict on surveyed planets, what is left to do in a system you
+  enter, and good prices when you dock. Turn any of them off in LunaLib, or in the chat: `/checks`, `/off market`,
+  `/on market`, `/off all`.
 - **Live campaign data in JSON**, written to `saves/common/claude_*.json.data`, for your own tools.
 
 ## Requirements
@@ -152,17 +161,25 @@ a session gets very long.
 (Claude Code, Claude Desktop, Codex, Gemini CLI, Cursor…) the same data the in-game advisor sees. You can
 talk about your campaign in your usual AI chat, with or without the game window, and the client can look up
 your fleet, colonies, markets and every ship and weapon of your mods by itself. It needs only Python, with
-no packages. Every tool is read-only.
+no packages. Four tools act in the running game, the rest only read.
 
 | Tool | What it gives |
 |---|---|
 | `campaign_brief` | one-screen summary: date, credits, location, fleet, supplies, fuel, hostiles nearby |
 | `campaign_sections`, `campaign_data` | any section of any dump as JSON, with a path to go deeper (`fleet.ships.0`, `colonies.<name>.buildMenu`) |
+| `stored_ships` | ships in every storage with condition, loadout, empty slots and d-mods |
 | `campaign_events`, `daily_history` | the campaign log and day-by-day credits, supplies and fleet size |
 | `trade_routes` | the best commodity runs between markets you have docked at |
 | `codex` | ships, weapons, wings, hullmods and systems of the game and your mods, with DPS against armor and what you own; `who` says which factions can build something |
 | `reference_index`, `search_reference`, `read_reference` | industries, items, conditions, skills, mod settings, the mod check and mod notes, quest rules |
 | `rebuild_reference` | rebuild the reference after installing or updating mods |
+| `set_route` | acts: plan a route, skip a stop, cancel it |
+| `set_checks` | acts: turn the automatic checks on and off |
+| `add_loadout` | acts: put a loadout into the Autofit menu of one of your ships |
+| `show_in_game` | acts: show a message and highlight things in the game |
+
+The acting tools return what the game answered. They cannot buy, sell, fly or fight for you. Turn them off with
+"Let MCP clients act in the game" in the LunaLib settings.
 
 Hidden data (markets you have not visited, enemies under the fog of war) is off unless you start the
 server with `SS_MCP_HIDDEN=1`. Even then, the client must say the player asked for it.

@@ -76,6 +76,7 @@ public final class StateDumper {
         Json.put(root, "bountyTargetsInSight", new Json.Section() { public Object get() throws Exception { return MoreSections.bountyTargets(sector, false); } });
         Json.put(root, "logistics", new Json.Section() { public Object get() throws Exception { return ExtraSections.logistics(sector); } });
         Json.put(root, "route", new Json.Section() { public Object get() throws Exception { return ExtraSections.route(sector); } });
+        Json.put(root, "plannedRoute", new Json.Section() { public Object get() throws Exception { return Route.dump(sector); } });
         Json.put(root, "smuggling", new Json.Section() { public Object get() throws Exception { return ExtraSections.smuggling(sector); } });
         Json.put(root, "missionOffers", new Json.Section() { public Object get() throws Exception { return BarSection.missions(sector); } });
         Json.put(root, "loot", new Json.Section() { public Object get() throws Exception { return LootTracker.current(); } });
@@ -389,7 +390,8 @@ public final class StateDumper {
                 float inc = m.getIncoming().getWeightValue();
                 o.put("growthToNextSize%", Math.round(100f * (pop - min) / Math.max(1f, max - min)));
                 o.put("growthPerMonth", Json.round1(inc));
-                if (inc > 0) o.put("monthsToNextSizeApprox", Json.round1((max - pop) / inc));
+                boolean capped = ColonyDetail.addSizeLimit(m, o, pop >= max);
+                if (inc > 0 && !capped) o.put("monthsToNextSizeApprox", Json.round1((max - pop) / inc));
                 o.put("immigrationIncentives", m.isImmigrationIncentivesOn());
             } catch (Throwable ignored) { Diag.swallow(ignored);
             }

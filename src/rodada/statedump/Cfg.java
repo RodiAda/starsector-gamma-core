@@ -33,6 +33,50 @@ final class Cfg {
         return v instanceof Boolean ? (Boolean) v : def;
     }
 
+    private static final String TOGGLES = "claude_toggles.json";
+    private static final String[][] CHECKS = {
+            {"fleet", "fleet check when leaving a market"}, {"month", "monthly report"}, {"battle", "fight verdict"},
+            {"after", "battle summary"}, {"build", "finished construction"}, {"survey", "survey verdict"},
+            {"system", "system summary on entry"}, {"market", "prices and restocking when docked"}};
+    private static org.json.JSONObject toggles;
+
+    private static org.json.JSONObject toggles() {
+        if (toggles != null) return toggles;
+        toggles = new org.json.JSONObject();
+        try {
+            if (Global.getSettings().fileExistsInCommon(TOGGLES)) toggles = new org.json.JSONObject(Global.getSettings().readTextFileFromCommon(TOGGLES));
+        } catch (Throwable t) { Diag.swallow(t);
+        }
+        return toggles;
+    }
+
+    static boolean on(String id) {
+        boolean menu = b(id, true);
+        org.json.JSONObject t = toggles().optJSONObject(id);
+        return t != null && t.optBoolean("menu") == menu ? t.optBoolean("on") : menu;
+    }
+
+    static java.util.List<String> toggle(String raw) {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        try {
+            org.json.JSONObject q = new org.json.JSONObject(raw);
+            String name = q.optString("check");
+            for (String[] c : CHECKS) {
+                String id = "sd_chk_" + c[0];
+                if (q.has("on") && (name.equals("all") || name.equals(c[0]))) {
+                    toggles().put(id, new org.json.JSONObject().put("on", q.getBoolean("on")).put("menu", b(id, true)));
+                }
+                if (name.isEmpty() || name.equals("all") || name.equals(c[0])) out.add((on(id) ? "ON   " : "OFF  ") + c[0] + ": " + c[1]);
+            }
+            if (q.has("on")) Global.getSettings().writeTextFileToCommon(TOGGLES, toggles().toString());
+            if (out.isEmpty()) out.add("No such check: " + name);
+        } catch (Throwable t) {
+            Diag.swallow(t);
+            out.add("Checks: could not be changed");
+        }
+        return out;
+    }
+
     static int i(String id, int def) {
         Object v = get(id, def);
         return v instanceof Number ? ((Number) v).intValue() : def;

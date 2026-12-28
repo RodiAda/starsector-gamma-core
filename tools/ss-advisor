@@ -13,6 +13,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sscodex  # noqa: E402
 import llm  # noqa: E402
+import sschat  # noqa: E402
+from sschat import CHAT, load as load_chat, save as save_chat  # noqa: E402
 
 COMMON = Path(sscodex.COMMON)
 REF = Path(__file__).resolve().parent.parent / "reference"
@@ -22,7 +24,6 @@ CATALOG = COMMON / "claude_catalog.json.data"
 EVENTS = COMMON / "claude_events.json.data"
 OMNI_BATTLE = COMMON / "claude_omni_battle.json.data"
 QUESTION = COMMON / "claude_question.json.data"
-CHAT = COMMON / "claude_chat.json.data"
 MODEL, QA_MODEL, ROUTER_MODEL = llm.models()
 F9_MAX_TURNS = int(os.environ.get("SS_ADVISOR_F9_TURNS", "5"))
 GOAL = COMMON / "claude_goal.json.data"
@@ -40,7 +41,6 @@ SINGLETON_PORT = 47611
 
 
 DATA = WORKDIR / "data"
-MAX_MESSAGES = 300
 LIMIT = 350000
 
 COMMON_RULES = """You are a co-pilot for the player's Starsector campaign (Nexerelin, Second-in-Command, Starship Legends,
@@ -105,6 +105,14 @@ Standing rules:
   systems you name are also marked in space: a ring in the current system, an arrow at the screen edge when off
   screen, the system itself while in hyperspace, the nearest jump point when the target is in another system. So when
   you send the player somewhere, put that destination in the line. Leave the line out if nothing fits.
+- Routes: when the player asks for a route, a tour or "take me through all ...", add one last line of valid JSON
+  ROUTE: {{"kind":"facilities"}} for unlooted Pre-Collapse Facilities, "ruins" for surveyed planets with unexplored
+  ruins, "bounties" for person bounties, or {{"kind":"list","stops":["<planet, market or system name>", ...]}} for
+  places you chose; "end":"none" leaves out the way home. {{"kind":"skip"}} drops the current stop, {{"kind":"cancel"}}
+  ends the route. The mod itself finds the targets, orders them by distance within the fuel range, sets the course,
+  marks the current stop and moves to the next one when a stop is finished, so do not list or order the stops of the
+  first three kinds yourself. Before a route of bounties or guarded places say whether the fleet can take the fights.
+  state.plannedRoute is the active route. Only add ROUTE when the player asked for it.
 - campaignGoal is what the player is working towards right now; steer the advice towards it.
 
 Files: the working directory holds more data, listed in FILES.md. Read or grep them whenever the answer depends
@@ -118,7 +126,9 @@ guessing numbers; grep by name first, the files are large. Do not mention the fi
   loadout and d-mod names; bar and contact missions carry text with their terms and reward; faction entries say
   whether a faction is territorial and can bombard. Fall back to general game knowledge only for what none of this covers, and say so.
 - Colonies (state.colonies): stabilityBreakdown, accessibilityBreakdown, growthBreakdown, income/upkeep mult
-  breakdowns say exactly why a number is what it is. Money: ledger.lastMonth and ledger.thisMonthSoFar are what
+  breakdowns say exactly why a number is what it is. Growth: maxSize is the colony's size limit; with atMaxSize
+  true it never grows again, even at growthToNextSize% 100 (growthBlocked says why), so do not promise a next
+  size or advise hazard pay for growth there. Money: ledger.lastMonth and ledger.thisMonthSoFar are what
   the game actually billed this colony (income, industries, exports, immigrationIncentives, shortageCountering
   with per-commodity lines); they are the truth. money.grossIncome and exports[].exportIncomeLive are live
   estimates that can be far off in either direction: never quote export income or colony profit from them when
@@ -262,7 +272,8 @@ guessing numbers; grep by name first, the files are large. Do not mention the fi
   reference/hullmods.md) for a ship already at 2/2 unless you say which one to remove. Hullmods marked
   "[not now: ...]" need a colony with a spaceport or orbital station.
 - Storage: world-storage.json lists every market where you keep things (system, distance, fee, item
-  value, ships with size/DP/d-mods/crew/cargo) plus colony stockpiles. Name the market when you
+  value, ships with size/DP/crew/cargo, CR, burn, fuel per LY and loadout: weapons, wings, emptySlots, hullmods,
+  s-mods, d-mods) plus colony stockpiles. Check a stored ship's cr, emptySlots and dmods before putting it in a fleet. Name the market when you
   suggest taking something from storage.
 - Unsurveyed but promising planets: world-exploration.json unsurveyedPromising lists planets the player has seen
   and not surveyed, ranked by type, hazard, visible conditions and distance. likelyResources is a guess from the
@@ -1212,21 +1223,6 @@ def to_lines(text, limit, maxlen):
     return [w for s in lines[:limit] for w in wrap_line(s, maxlen)]
 
 
-def load_chat():
-    c = read_json(CHAT)
-    if not isinstance(c, dict):
-        c = {"messages": []}
-    c.setdefault("messages", [])
-    return c
-
-
-def save_chat(chat):
-    chat["messages"] = chat["messages"][-MAX_MESSAGES:]
-    tmp = CHAT.with_suffix(".tmp")
-    tmp.write_text(json.dumps(chat, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, CHAT)
-
-
 def split_highlight(text):
     keep, marks, fits = [], [], []
     for raw in text.splitlines():
@@ -1246,16 +1242,54 @@ def split_highlight(text):
     return "\n".join(keep), marks[:8], fits[:4]
 
 
-def add(chat, role, kind, date, lines, highlight=None, fits=None):
-    mid = int(time.time() * 1000)
-    if chat["messages"] and chat["messages"][-1]["id"] >= mid:
-        mid = chat["messages"][-1]["id"] + 1
-    msg = {"id": mid, "role": role, "kind": kind, "date": date or "", "lines": lines}
-    if highlight:
-        msg["highlight"] = highlight
-    if fits:
-        msg["fit"] = fits
-    chat["messages"].append(msg)
+def split_route(text):
+    keep, route = [], None
+    for raw in text.splitlines():
+        m = re.match(r"^[\s\-•*`]*ROUTE:\s*(\{.*\})[\s`]*$", raw.strip(), re.I)
+        if not m:
+            keep.append(raw)
+            continue
+        try:
+            r = json.loads(m.group(1))
+            if isinstance(r, dict) and r.get("kind") in ROUTE_KINDS:
+                route = r
+        except ValueError:
+            pass
+    return "\n".join(keep), route
+
+
+def add(chat, role, kind, date, lines, highlight=None, fits=None, route=None, toggle=None):
+    sschat.add(chat, role, kind, date, lines, highlight=highlight, fit=fits, route=route, toggle=toggle)
+
+
+ROUTE_KINDS = ("facilities", "ruins", "bounties", "list", "skip", "cancel", "status")
+ROUTE_WORDS = {"facilities": ("facilities", "facility", "pcf", "комплексы", "комплексам"), "ruins": ("ruins", "руины", "руинам"),
+               "bounties": ("bounties", "bounty", "награды", "наградам"), "skip": ("skip", "next", "пропустить", "дальше"),
+               "cancel": ("cancel", "stop", "-", "отмена", "стоп"), "status": ("", "status", "статус")}
+ROUTE_CMD = re.compile(r"^\s*/(route|маршрут)\b\s*(.*)$", re.I | re.S)
+
+
+def route_command(text):
+    text = text.strip()
+    for kind, words in ROUTE_WORDS.items():
+        if text.lower() in words:
+            return {"kind": kind}
+    return {"kind": "list", "stops": [x.strip() for x in re.split(r"[;,\n]", text) if x.strip()]}
+
+
+CHECK_WORDS = {"fleet": ("fleet", "флот"), "month": ("month", "месяц", "отчёт", "отчет"), "battle": ("battle", "fight", "бой"),
+               "after": ("after", "итог", "итоги"), "build": ("build", "construction", "стройка", "стройку"),
+               "survey": ("survey", "разведка", "разведку"), "system": ("system", "система", "систему"),
+               "market": ("market", "рынок"), "all": ("all", "все", "всё")}
+CHECK_CMD = re.compile(r"^\s*/(on|off|checks|вкл|выкл|проверки)\b\s*(.*)$", re.I | re.S)
+
+
+def check_command(verb, text):
+    verb, text = verb.lower(), text.strip().lower()
+    if verb in ("checks", "проверки"):
+        return {}
+    name = next((k for k, words in CHECK_WORDS.items() if text in words), text or "all")
+    return {"check": name, "on": verb in ("on", "вкл")}
 
 
 GOAL_CMD = re.compile(r"^\s*/(goal|цель)\b\s*(.*)$", re.I | re.S)
@@ -1282,9 +1316,17 @@ def run(kind, question=None):
         chat["pending"] = False
         save_chat(chat)
         return chat["messages"][-1]
+    rc, cc = ROUTE_CMD.match(question or ""), CHECK_CMD.match(question or "")
+    if rc or cc:
+        add(chat, "claude", "answer", date, [], route=route_command(rc.group(2)) if rc else None,
+            toggle=check_command(cc.group(1), cc.group(2)) if cc else None)
+        chat["pending"] = False
+        save_chat(chat)
+        return chat["messages"][-1]
     omni = bool(question) and question.lstrip().startswith("!")
     chat["pending"] = True
     save_chat(chat)
+    route = None
     try:
         recent = session_chat(chat, 1 if question else 0)
         ctx_text = (question or "") + " " + " ".join(" ".join(m["lines"]) for m in (recent or [])[-2:])
@@ -1298,6 +1340,7 @@ def run(kind, question=None):
         if question:
             prompt += "\n\nPlayer's question: " + question.lstrip().lstrip("!").strip()
             text, marks, fits = split_highlight(ask_model(prompt, QA_RULES + (OMNI_NOTE if omni else ""), QA_MODEL))
+            text, route = split_route(text)
             raw = to_lines(text, 14, 400)
             lines = []
             for l in raw:
@@ -1311,7 +1354,7 @@ def run(kind, question=None):
             text, marks, fits = split_highlight(ask_model(prompt + "\n\nGive the advice now.", ADVICE_RULES, MODEL, F9_MAX_TURNS))
             lines = to_lines(text, 8, 220)
         chat = load_chat()
-        add(chat, "claude", "answer" if question else "advice", date, lines or ["(empty reply)"], marks, fits)
+        add(chat, "claude", "answer" if question else "advice", date, lines or ([] if route else ["(empty reply)"]), marks, fits, route)
     except Exception as e:
         chat = load_chat()
         add(chat, "claude", "error", date, ["Advisor failed: " + str(e)[:200]])

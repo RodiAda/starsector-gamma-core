@@ -128,6 +128,7 @@ final class ColonyPlanner {
         s.put("fuel", Math.round(fm.getHullSpec().getFuel()));
         if (fm.isCivilian()) s.put("civilian", true);
         s.put("captainSlot", ShipSection.captainSlot(fm));
+        ShipSection.addStoredDetail(fm, s);
         return s;
     }
 }

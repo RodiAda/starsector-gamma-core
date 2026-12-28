@@ -17,6 +17,7 @@ import com.fs.starfarer.api.impl.campaign.intel.events.BaseEventIntel;
 import com.fs.starfarer.api.impl.campaign.intel.events.HostileActivityEventIntel;
 import com.fs.starfarer.api.loading.IndustrySpecAPI;
 import com.fs.starfarer.api.ui.TooltipMakerAPI;
+import com.fs.starfarer.api.impl.campaign.ids.Stats;
 import com.fs.starfarer.api.util.Misc;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -121,6 +122,30 @@ final class ColonyDetail {
             heavy.put(m.getId(), c);
         }
         return (JSONObject) c[1];
+    }
+
+    static boolean addSizeLimit(MarketAPI m, JSONObject o, boolean growthFull) throws Exception {
+        int limit = Misc.getMaxMarketSize(m);
+        boolean capped = m.getSize() >= limit;
+        o.put("maxSize", limit);
+        o.put("atMaxSize", capped);
+        StatBonus mods = m.getStats().getDynamic().getMod(Stats.MAX_MARKET_SIZE);
+        if (!mods.isUnmodified()) {
+            JSONArray a = new JSONArray();
+            a.put("Base limit: " + Misc.MAX_COLONY_SIZE);
+            for (MutableStat.StatMod mod : mods.getFlatBonuses().values()) a.put(line(mod, ""));
+            for (MutableStat.StatMod mod : mods.getPercentBonuses().values()) a.put(line(mod, "%"));
+            for (MutableStat.StatMod mod : mods.getMultBonuses().values()) a.put(line(mod, "x"));
+            o.put("maxSizeBreakdown", a);
+        }
+        if (capped) {
+            o.put("growthBlocked", "size " + m.getSize() + " is at or above this colony's limit of " + limit
+                    + ": it will not grow further, whatever the growth percentage says; hazard pay brings no new size");
+        } else if (growthFull) {
+            o.put("growthBlocked", "growth is full but the size is below the limit of " + limit
+                    + ": the size should rise on the next economy update");
+        }
+        return capped;
     }
 
     private static JSONArray stat(MutableStat s) throws Exception {

@@ -57,10 +57,7 @@ final class AotdSection {
     static JSONObject research() throws Exception {
         AoTDMainResearchManager main = AoTDMainResearchManager.getInstance();
         if (main == null) return null;
-        AoTDFactionResearchManager mgr = null;
-        for (AoTDFactionResearchManager m : main.getFactionResearchManagers()) {
-            if (m.getFaction() != null && m.getFaction().isPlayerFaction()) mgr = m;
-        }
+        AoTDFactionResearchManager mgr = playerManager(main);
         if (mgr == null) return null;
         JSONObject o = new JSONObject();
         ResearchOption cur = mgr.getCurrentFocus();
@@ -249,5 +246,24 @@ final class AotdSection {
         o.put("note", "the plan is chosen once, in the dialog shown when a colony is established; the mod has no way to change it on an existing colony, so weigh it before colonizing");
         o.put("plans", plans);
         return o;
+    }
+
+    private static AoTDFactionResearchManager playerManager(AoTDMainResearchManager main) {
+        AoTDFactionResearchManager mgr = null;
+        if (main == null) return null;
+        for (AoTDFactionResearchManager m : main.getFactionResearchManagers()) {
+            if (m.getFaction() != null && m.getFaction().isPlayerFaction()) mgr = m;
+        }
+        return mgr;
+    }
+
+    static boolean researchIdle() {
+        try {
+            AoTDFactionResearchManager mgr = playerManager(AoTDMainResearchManager.getInstance());
+            return mgr != null && mgr.getCurrentFocus() == null && mgr.getAmountOfResearchFacilities() > 0;
+        } catch (Throwable t) {
+            Diag.swallow(t);
+            return false;
+        }
     }
 }

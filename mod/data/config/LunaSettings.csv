@@ -27,6 +27,15 @@ sd_al_crisis,EMERGENCY: colony crisis,Boolean,TRUE,,"The Colony Crises bar is cl
 sd_al_crisisAt,Crisis alert at (%%),Int,80,,,10,94,Alerts
 sd_al_homeBuffer,Days to spare on the way home,Int,10,,"FLY HOME NOW is raised when a raid or a crisis is closer than your way home plus 20%% plus this many days.",0,90,Alerts
 sd_al_emergencyPause,Pause the game on EMERGENCY,Boolean,TRUE,,,,,Alerts
+sd_chk_header,Checks,Header,Checks (on by default),,,,,Alerts
+sd_chk_fleet,Fleet check when leaving a market,Boolean,TRUE,,"Too little crew, fighting ships without a captain while officers are idle, low combat readiness.",,,Alerts
+sd_chk_month,Monthly report,Boolean,TRUE,,"Income against the month before, colonies that lose money, free industry slots, idle research.",,,Alerts
+sd_chk_battle,Fight verdict in the encounter dialog,Boolean,TRUE,,"One line with both sides added up, supporting fleets included.",,,Alerts
+sd_chk_after,Battle summary,Boolean,TRUE,,"Who did the most damage, who was badly hurt without a kill, who was lost.",,,Alerts
+sd_chk_build,Finished construction,Boolean,TRUE,,"What was finished, what it can be upgraded to, free industry slots.",,,Alerts
+sd_chk_survey,Survey verdict,Boolean,TRUE,,"Hazard, resources, ruins and facilities of a planet you just surveyed. Adds it to a matching route.",,,Alerts
+sd_chk_system,System summary on entry,Boolean,TRUE,,"Hostile colonies, unlooted facilities and unexplored ruins you know of. Silent when there is nothing to say.",,,Alerts
+sd_chk_market,Prices and restocking when docked,Boolean,TRUE,,"Cargo that sells well here, low supplies and fuel.",,,Alerts
 sd_al_opt,Optional,Header,Optional (off by default),,,,,Alerts
 sd_al_cr,Ships with low CR,Boolean,FALSE,,,,,Alerts
 sd_al_crAt,CR alert below (%%),Int,40,,,1,100,Alerts
@@ -40,6 +49,7 @@ sd_adv_header,Advisor,Header,The AI advisor (F9 advice and F10 chat),,,,,Advisor
 sd_adv_name,Advisor name,String,Gamma Core,,"How the advisor is called on screen: popups, chat, autofit variants and the 'accessed' message.",,,Advisor
 sd_adv_lang,Answer language,String,English,,"Any language the model can write, by its English name: English, Russian, German, Spanish, Polish, Japanese... Game names (ships, weapons, buttons) stay in English so highlights still work.",,,Advisor
 sd_adv_autostart,Start the advisor with the game,Boolean,TRUE,,"Launches the bundled advisor (Python) when a campaign loads and stops it when the game closes. It needs Python 3 and the Claude Code CLI signed in.",,,Advisor
+sd_mcp_control,Let MCP clients act in the game,Boolean,TRUE,,"An AI client connected through ss-mcp may set routes, switch checks, add Autofit loadouts and show messages. Off: it can only read.",,,Advisor
 sd_adv_python,Python executable,String,,,"Empty: python3 on Linux and macOS, pyw/pythonw/py/python on Windows. Otherwise the full path to the interpreter.",,,Advisor
 sd_adv_provider,Model provider,Radio,Claude Code,"Claude Code, Codex, Gemini CLI, OpenRouter","Claude Code: the claude CLI, signed in. Codex: OpenAI's codex CLI, signed in with ChatGPT or an API key. Gemini CLI: Google's gemini CLI, signed in. OpenRouter: any model through an API key; with the API address below also any OpenAI-compatible server (Ollama, LM Studio...).",,,Advisor
 sd_adv_model_advice,Model for advice (F9),String,,,"Empty: the provider's default (Claude Code: sonnet; OpenRouter: openrouter/auto; Codex and Gemini: what their CLI uses). Otherwise a model name, e.g. gpt-5, gemini-2.5-flash, anthropic/claude-sonnet-4.5.",,,Advisor

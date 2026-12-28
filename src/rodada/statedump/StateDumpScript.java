@@ -38,7 +38,17 @@ public class StateDumpScript implements EveryFrameScript {
         if (now - lastChatPoll < 400) return;
         lastChatPoll = now;
         for (ChatLog.Message m : ChatLog.poll()) {
+            if (m.mcp && !Cfg.b("sd_mcp_control", true)) {
+                m.lines.clear();
+                m.highlight.clear();
+                m.lines.add("Refused: control from MCP is off in the Gamma Core settings");
+                ChatLog.reply(m, true);
+                continue;
+            }
             if (!m.fits.isEmpty()) m.lines.addAll(FitInstaller.install(m));
+            if (m.toggle != null) m.lines.addAll(Cfg.toggle(m.toggle));
+            if (m.route != null) m.lines.addAll(Route.handle(m.route));
+            if (m.mcp) ChatLog.reply(m, false);
             if (ChatWindow.openOn != null) continue;
             if (Toast.isPinned()) {
                 Toast.hide();
@@ -149,6 +159,9 @@ public class StateDumpScript implements EveryFrameScript {
         Highlighter.advance();
         SalvageSection.tick();
         Alerts.check(sector);
+        Route.check(sector);
+        Checks.check(sector);
+        Hooks.check(sector);
 
         pollAskKey();
         ChatWindow.reopenIfPending();

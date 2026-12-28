@@ -4,7 +4,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sscodex  # noqa: E402
 
 d = sscodex.COMMON
-commands = {k for k in sscodex.DUMPS if not k.startswith("ref-")} | {"brief", "trade", "history", "where"}
+commands = {k for k in sscodex.DUMPS if not k.startswith("ref-")} | {"brief", "trade", "history", "where", "ships"}
 
 
 def load(name):
@@ -145,6 +145,42 @@ def where(words):
     print("\n".join(found) if found else f'"{q}" is not in the fleet or in any storage')
 
 
+def ships(words):
+    q = " ".join(words).strip().lower()
+    _, w = need("world")
+    shown = 0
+    for p in w.get("storage", []):
+        rows = [sh for sh in p.get("ships", []) if q in f"{sh.get('ship', '')} {sh.get('size', '')} {p.get('market', '')}".lower()]
+        if not rows:
+            continue
+        at = f", {p['distanceLY']} LY" if p.get("distanceLY") is not None else ""
+        print(f"== {p.get('market')}{at}: {len(rows)} ships")
+        for sh in sorted(rows, key=lambda x: -x.get("dp", 0)):
+            shown += 1
+            lo = sh.get("loadout")
+            lo = lo if isinstance(lo, dict) else {}
+            head = [f"{sh.get('dp')} DP", sh.get("size", "").lower()]
+            for key, label in (("cr", "CR {}%"), ("hull%", "hull {}%"), ("burn", "burn {}"), ("fuelPerLY", "fuel/LY {}"),
+                               ("suppliesPerMonth", "supplies/mo {}")):
+                if sh.get(key) is not None:
+                    head.append(label.format(sh[key]))
+            head.append(f"crew {sh.get('crewMin')}-{sh.get('crewMax', '?')}")
+            head.append(f"cargo {sh.get('cargo')} fuel {sh.get('fuel')}")
+            if "AI core only" in sh.get("captainSlot", ""):
+                head.append("AI core captain")
+            print(f"{sh.get('ship')} | " + ", ".join(head))
+            if not lo:
+                print("    loadout: not in this dump (written by an older version of the mod)")
+                continue
+            print(f"    OP {lo.get('op')}, vents {lo.get('vents')}, capacitors {lo.get('capacitors')}")
+            for key, label in (("weapons", "weapons"), ("wings", "wings"), ("emptySlots", "EMPTY SLOTS"), ("hullmods", "hullmods"),
+                               ("smods", "s-mods"), ("builtIn", "built in"), ("dmods", "D-MODS")):
+                if lo.get(key):
+                    print(f"    {label}: " + ", ".join(lo[key]))
+    if not shown:
+        print("no stored ship matches" if q else "no ships in storage")
+
+
 args = sys.argv[1:]
 kind = args.pop(0) if args and args[0] in commands else "state"
 if os.environ.get("SS_NO_PING") != "1" and (not kind.startswith("omni") or "--ok" in args):
@@ -153,6 +189,8 @@ if kind == "brief":
     brief(); sys.exit()
 if kind == "where":
     where(args); sys.exit()
+if kind == "ships":
+    ships(args); sys.exit()
 if kind == "trade":
     trade(args); sys.exit()
 if kind == "history":

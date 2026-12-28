@@ -18,6 +18,9 @@ final class ChatLog {
         final List<String> lines;
         final List<String> highlight = new ArrayList<String>();
         final List<String> fits = new ArrayList<String>();
+        String route;
+        String toggle;
+        boolean mcp;
 
         Message(long id, String role, String kind, String date, List<String> lines) {
             this.id = id;
@@ -51,6 +54,21 @@ final class ChatLog {
 
     private static long lastPoll;
 
+    private static final String REPLIES_FILE = "claude_replies.json";
+    private static final int KEEP_REPLIES = 10;
+    private static final java.util.LinkedHashMap<String, JSONObject> replies = new java.util.LinkedHashMap<String, JSONObject>();
+
+    static void reply(Message m, boolean refused) {
+        try {
+            replies.put(String.valueOf(m.id), new JSONObject().put("refused", refused).put("lines", new JSONArray(m.lines)));
+            while (replies.size() > KEEP_REPLIES) replies.remove(replies.keySet().iterator().next());
+            JSONObject o = new JSONObject();
+            for (java.util.Map.Entry<String, JSONObject> e : replies.entrySet()) o.put(e.getKey(), e.getValue());
+            Global.getSettings().writeTextFileToCommon(REPLIES_FILE, o.toString());
+        } catch (Throwable t) { Diag.swallow(t);
+        }
+    }
+
     static List<Message> poll() {
         List<Message> fresh = new ArrayList<Message>();
         long now = System.currentTimeMillis();
@@ -79,6 +97,9 @@ final class ChatLog {
                 for (int j = 0; ha != null && j < ha.length(); j++) msg.highlight.add(ha.getString(j));
                 JSONArray fa = m.optJSONArray("fit");
                 for (int j = 0; fa != null && j < fa.length(); j++) msg.fits.add(String.valueOf(fa.get(j)));
+                msg.mcp = "mcp".equals(m.optString("source"));
+                if (m.has("toggle")) msg.toggle = String.valueOf(m.get("toggle"));
+                if (m.has("route")) msg.route = String.valueOf(m.get("route"));
                 list.add(msg);
                 maxId = Math.max(maxId, msg.id);
                 if (lastSeenId >= 0 && msg.id > lastSeenId && "claude".equals(msg.role)) fresh.add(msg);

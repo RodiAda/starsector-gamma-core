@@ -134,6 +134,38 @@ final class ShipSection {
         return o;
     }
 
+    static void addStoredDetail(final FleetMemberAPI m, JSONObject o) throws Exception {
+        try {
+            o.put("cr", Math.round(m.getRepairTracker().getCR() * 100f));
+            o.put("hull%", Math.round(m.getStatus().getHullFraction() * 100f));
+            o.put("burn", Math.round(m.getStats().getMaxBurnLevel().getModifiedValue()));
+            o.put("fuelPerLY", Math.round(m.getHullSpec().getFuelPerLY()));
+            o.put("suppliesPerMonth", Math.round(m.getHullSpec().getSuppliesPerMonth()));
+            o.put("crewMax", Math.round(m.getHullSpec().getMaxCrew()));
+            if (m.getHullSpec().getFighterBays() > 0) o.put("fighterBays", m.getHullSpec().getFighterBays());
+        } catch (Throwable ignored) { Diag.swallow(ignored);
+        }
+        Json.put(o, "loadout", new Json.Section() { public Object get() throws Exception { return storedLoadout(m); } });
+    }
+
+    private static JSONObject storedLoadout(FleetMemberAPI m) throws Exception {
+        JSONObject o = loadout(m);
+        JSONArray slots = o.optJSONArray("slots");
+        o.remove("slots");
+        Map<String, Integer> empty = new TreeMap<String, Integer>();
+        for (int i = 0; slots != null && i < slots.length(); i++) {
+            String[] p = slots.getString(i).split(": ", 2);
+            if (p.length < 2 || !"EMPTY".equals(p[1])) continue;
+            String kind = p[0].replaceFirst(".* (SMALL|MEDIUM|LARGE) (\\S+) \\S+$", "$1 $2");
+            Integer c = empty.get(kind);
+            empty.put(kind, c == null ? 1 : c + 1);
+        }
+        JSONArray e = new JSONArray();
+        for (Map.Entry<String, Integer> x : empty.entrySet()) e.put(x.getValue() + "x " + x.getKey());
+        if (e.length() > 0) o.put("emptySlots", e);
+        return o;
+    }
+
     static JSONObject stats(FleetMemberAPI m) throws Exception {
         com.fs.starfarer.api.combat.ShipHullSpecAPI h = m.getHullSpec();
         com.fs.starfarer.api.combat.MutableShipStatsAPI st = m.getStats();

@@ -326,6 +326,7 @@ final class CombatStats implements DamageListener {
             root.put("note", "Last battles, newest last. dealt/taken are damage by each ship (its fighters and missiles included); kills credit the last enemy hit.");
             root.put("battles", keep);
             Store.write(BATTLES_FILE, root.toString(), true);
+            Hooks.battleEnded(s);
             recordHistory(s);
         } catch (Throwable ignored) { Diag.swallow(ignored);
         }

@@ -12,6 +12,7 @@ public class StateDumpPlugin extends BaseModPlugin {
     @Override
     public void onGameLoad(boolean newGame) {
         Advisor.ensureRunning();
+        PhantomListeners.purge();
         EventLog events = new EventLog();
         Global.getSector().addTransientListener(events);
         Global.getSector().getListenerManager().addListener(new LootTracker(events), true);
@@ -29,5 +30,6 @@ public class StateDumpPlugin extends BaseModPlugin {
     public void beforeGameSave() {
         StateDumper.dumpSafely("save");
         StateDumpScript.flushOnSave();
+        PhantomListeners.purge();
     }
 }

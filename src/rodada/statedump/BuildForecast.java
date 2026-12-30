@@ -44,6 +44,7 @@ final class BuildForecast {
                     ind.unapply();
                 } finally {
                     copy.getIndustries().remove(ind);
+                    PhantomListeners.detach(ind, m);
                 }
             }
             m.setRetainSuppressedConditionsSetWhenEmpty(null);

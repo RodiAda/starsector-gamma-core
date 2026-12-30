@@ -55,6 +55,11 @@ File names keep the `claude_` prefix for compatibility; what the player sees is 
 | `claude_diag` | `Diag` | where the mod lost data this session; `topWriters` — which files used the write budget (written even without errors once 20 %+ of the budget is used) |
 
 ### Building and month forecasts
+A preview industry can attach itself to live objects: Industrial Evolution's Salvage Yards adds itself to every fleet in the
+system on `apply()` and `unapply()` does not take it off. Those copies end up in the save and can make it unloadable
+(circular market references). `PhantomListeners.detach` runs after each preview, `purge` on load and before a save (fleets of every
+location and the station fleets, which leave their location while the station is disrupted).
+
 `BuildForecast` is the **only** place for what an unbuilt building would produce (the industry is applied to a market clone the
 way the game's own tooltip does it), which buildings must stand before it (`addMissingSteps` → `buildMenu.onlyAsUpgrade`),
 where the build menu hides it (`menuPath`, from the spec's `downgrade` chain) and what

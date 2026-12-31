@@ -19,6 +19,7 @@ final class BuildForecast {
     }
 
     static void addOutput(MarketAPI m, String industryId, JSONObject o) throws Exception {
+        MarketGuard guard = new MarketGuard(m);
         MarketAPI copy = m.clone();
         copy.setSuppressedConditions(m.getSuppressedConditions());
         copy.setRetainSuppressedConditionsSetWhenEmpty(true);
@@ -49,6 +50,7 @@ final class BuildForecast {
             }
             m.setRetainSuppressedConditionsSetWhenEmpty(null);
             m.reapplyConditions();
+            guard.restore();
         }
     }
 

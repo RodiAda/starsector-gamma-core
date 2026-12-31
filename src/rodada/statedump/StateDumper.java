@@ -32,6 +32,7 @@ public final class StateDumper {
     private static final Logger LOG = Global.getLogger(StateDumper.class);
     private static final float NEARBY_RANGE = 4000f;
     private static boolean errorLogged = false;
+    static boolean saving;
 
     private StateDumper() {
     }
@@ -41,6 +42,7 @@ public final class StateDumper {
     }
 
     public static void dumpSafely(String reason, String fileName) {
+        saving = "save".equals(reason);
         try {
             SectorAPI sector = Global.getSector();
             if (sector == null || sector.getPlayerFleet() == null) return;
@@ -48,14 +50,15 @@ public final class StateDumper {
             if (!important && !Store.due(fileName, 3f)) return;
             JSONObject root = build(sector, reason);
             root.put("writeBudgetUsed%", Store.usedPercent());
-            if (important) Store.write(fileName, root.toString(), true);
-            else Store.writeSplit(fileName, root, false);
+            if (!Store.writeSplit(fileName, root, important) && important) LOG.warn("Dump not written: " + fileName);
             errorLogged = false;
         } catch (Throwable t) {
             if (!errorLogged) {
                 LOG.error("State dump failed", t);
                 errorLogged = true;
             }
+        } finally {
+            saving = false;
         }
     }
 

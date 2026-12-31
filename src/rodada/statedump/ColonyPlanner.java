@@ -107,11 +107,17 @@ final class ColonyPlanner {
 
     static JSONArray preview(final Industry ind) {
         JSONArray a = new JSONArray();
-        String t = UiText.render(new UiText.Painter() {
-            public void paint(TooltipMakerAPI tt) {
-                ind.createTooltip(Industry.IndustryTooltipMode.ADD_INDUSTRY, tt, false);
-            }
-        });
+        MarketGuard guard = new MarketGuard(ind.getMarket());
+        String t;
+        try {
+            t = UiText.render(new UiText.Painter() {
+                public void paint(TooltipMakerAPI tt) {
+                    ind.createTooltip(Industry.IndustryTooltipMode.ADD_INDUSTRY, tt, false);
+                }
+            });
+        } finally {
+            guard.restore();
+        }
         if (t != null) a.put(t);
         return a;
     }

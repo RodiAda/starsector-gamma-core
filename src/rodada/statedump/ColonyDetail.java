@@ -107,6 +107,7 @@ final class ColonyDetail {
         Object[] c = heavy.get(m.getId());
         long now = System.currentTimeMillis();
         String sig = signature(m);
+        if (StateDumper.saving) return c == null ? new JSONObject() : (JSONObject) c[1];
         if (c == null || !sig.equals(c[2]) || now - (Long) c[0] > HEAVY_TTL_MS) {
             JSONObject h = new JSONObject();
             Json.put(h, "buildMenu", new Json.Section() { public Object get() throws Exception { return buildMenu(m); } });
@@ -385,11 +386,17 @@ final class ColonyDetail {
         long now = System.currentTimeMillis();
         Object[] c = tooltipCache.get(ind);
         if (c != null && now - (Long) c[0] < 30_000L) return (String) c[1];
-        String t = UiText.render(new UiText.Painter() {
-            public void paint(TooltipMakerAPI tt) {
-                ind.createTooltip(Industry.IndustryTooltipMode.NORMAL, tt, true);
-            }
-        });
+        MarketGuard guard = new MarketGuard(ind.getMarket());
+        String t;
+        try {
+            t = UiText.render(new UiText.Painter() {
+                public void paint(TooltipMakerAPI tt) {
+                    ind.createTooltip(Industry.IndustryTooltipMode.NORMAL, tt, true);
+                }
+            });
+        } finally {
+            guard.restore();
+        }
         if (tooltipCache.size() > 200) tooltipCache.clear();
         tooltipCache.put(ind, new Object[]{now, t});
         return t;

@@ -148,7 +148,7 @@ All files go to `Starsector/saves/common/` (the game adds `.data` to every name)
 | `claude_catalog.json` (+ `_partN`) | a snapshot of every market you docked at | on undock and save |
 | `claude_events.json` (+ `_part_*`) | campaign log, daily and monthly history | on change |
 | `claude_combat.json`, `claude_battles.json` | the current battle, past battles and per-ship stats | in battle |
-| `claude_mark.json` | the state at the moment you pressed F9 | on F9 |
+| `claude_mark.json` (+ `_part_*`) | the state at the moment you pressed F9 | on F9 |
 | `claude_omni_*.json` | hidden data, used only for `!` questions | slowly |
 | `claude_diag.json` | what the mod failed to read this session | every 60 s |
 

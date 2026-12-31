@@ -42,7 +42,7 @@ File names keep the `claude_` prefix for compatibility; what the player sees is 
 | File | Who | What |
 |---|---|---|
 | `claude_state` | `StateDumper` + sections | screen, player, fleet, cargo, current market, dialog, colonies, crises, intel, factions (relations, wars), Nexerelin… Root keys are in `StateDumper.build`. The heavy colony fields (buildMenu, industryOptions, terraforming, commRelay, modStorages, ruinedInfra, itemFit, synergies, conditionTexts — 90 % of the size) live in the root key `colonyPlans` {colony name: fields}: rebuilt when industries, size or conditions change or every 3 min, and the loader merges it back into `colonies[]`. The Boggled logger is lowered to WARN meanwhile — otherwise it writes ~100 lines per rebuild and rotates the game log |
-| `claude_mark` | `StateDumper` | a copy of state on F9 (the moment the question is about) |
+| `claude_mark` | `StateDumper` | a copy of state on F9 (the moment the question is about), split into `_part_` files like state: one file outgrew the 1 MiB limit |
 | `claude_world` | `WorldDumper` + sections | the slow part: systems, planets, storages (`storage` is the **only** source of the player's storages), markets, remote prices, AoTD research, Ship Mastery, `factionKnowledge` (the **only** source of blueprints, by id) … |
 | `claude_catalog` (+`_partN`) | `MarketCatalog` | market snapshots taken while docked, kept between sessions. All markets are in `_part1.._partN`; a market's shard is fixed by the hash of its id, so docking rewrites one shard and the root stays small. Written on undock and on save. The player's storage and colony stockpiles are **not** in a snapshot: they are in `world.storage` |
 | `claude_events` | `EventLog` | event log (last 800): the root holds the newest ≤200, older ones are the part `eventsArchive` (rewritten about every 150 events); `dailyHistory` at most once a minute, `monthlyHistory`. The loader joins them back into `events` |
@@ -59,6 +59,11 @@ A preview industry can attach itself to live objects: Industrial Evolution's Sal
 system on `apply()` and `unapply()` does not take it off. Those copies end up in the save and can make it unloadable
 (circular market references). `PhantomListeners.detach` runs after each preview, `purge` on load and before a save (fleets of every
 location and the station fleets, which leave their location while the station is disrupted).
+
+`MarketAPI.clone()` is shallow: the clone shares the `industries` list with the real colony. The game's own `createTooltip` adds the
+previewed industry to that list and takes it off at the end, so an exception halfway leaves it in the real colony (31.12.2026: 38
+previews stayed on one colony during a save, the game crashed on `station_base` and the save did not load). Every preview and
+industry tooltip goes through `MarketGuard`, and nothing is previewed while the game is saving (`StateDumper.saving`).
 
 `BuildForecast` is the **only** place for what an unbuilt building would produce (the industry is applied to a market clone the
 way the game's own tooltip does it), which buildings must stand before it (`addMissingSteps` → `buildMenu.onlyAsUpgrade`),
